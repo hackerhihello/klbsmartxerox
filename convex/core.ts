@@ -184,7 +184,7 @@ export const gate = internal(async (c: any, { slug }: any) => {
 export const add = internal(
   async (
     c: any,
-    { slug, key, settings, pages, price, name, method, storage }: any,
+    { slug, key, settings, pages, price, name, note, method, storage }: any,
   ) => {
     const s = await shopInfo(c, slug),
       shop = s._id;
@@ -205,6 +205,7 @@ export const add = internal(
       key,
       number,
       name,
+      ...(note?.trim() ? { note: note.trim() } : {}),
       settings,
       pages,
       price,

@@ -64,10 +64,12 @@ export const submit = action({
     settings: v.any(),
     images: v.array(v.bytes()),
     name: str,
+    note: v.optional(str),
     method: str,
     price: v.number(),
   },
   handler: async (c, a) => {
+    if ((a.note?.length ?? 0) > 500) throw Error("Note exceeds 500 characters");
     const { images, settings: s, slug, ...rest } = a;
     if (
       !s ||

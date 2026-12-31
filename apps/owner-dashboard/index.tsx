@@ -364,6 +364,13 @@ function Order({ o, printers, stations, now, setup }) {
         {o.printer || "Automatic routing"} ·{" "}
         {new Date(o._creationTime).toLocaleString()}
       </div>
+      {o.note && (
+        <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <strong>{tr("Customer note", "ಗ್ರಾಹಕರ ಸೂಚನೆ", "ग्राहक का नोट")}</strong>
+          <br />
+          {o.note}
+        </div>
+      )}
       {ready && !o.paid && !o.deleted && (
         <Layout o={o} clear={() => I(undefined)} />
       )}

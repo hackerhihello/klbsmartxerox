@@ -62,7 +62,7 @@ test("phone card crop, proof and export", async ({ page }) => {
   await page.getByText("Download PDF").click();
   expect((await dl).suggestedFilename()).toBe("KLB-preview.pdf");
 });
-test("PDF page selection and n-up", async ({ page }) => {
+test("PDF page selection and optional customer note", async ({ page }) => {
   page.on("dialog", async (d) => {
     console.log(d.message());
     await d.dismiss();
@@ -80,9 +80,12 @@ test("PDF page selection and n-up", async ({ page }) => {
       buffer: Buffer.from(await pdf.save()),
     });
   await page.getByPlaceholder("3,1-2").fill("4,2");
-  await page.getByLabel("Pages per side").selectOption("2");
+  await expect(page.getByText("Print settings")).toHaveCount(0);
+  const note = page.getByLabel("Note (optional)");
+  await note.fill("Please staple the pages");
   await page.getByText("Preview sheets", { exact: true }).click();
-  await expect(page.getByText("1 / 1")).toBeVisible({ timeout: 20000 });
+  await expect(note).toHaveValue("Please staple the pages");
+  await expect(page.getByText("1 / 2")).toBeVisible({ timeout: 20000 });
 });
 test("Hindi and Kannada service controls", async ({ page }) => {
   await page.goto("/");

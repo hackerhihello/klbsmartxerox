@@ -183,6 +183,7 @@ summary {
 button,
 .btn,
 select,
+textarea,
 input:not([type="checkbox"]) {
   background: var(--paper);
   border: 1px solid var(--line);
@@ -327,10 +328,17 @@ label:not(.btn, .check) {
   gap: 6px;
   text-transform: capitalize;
 }
+textarea,
 input,
 select {
   width: 100%;
   min-width: 0;
+}
+#order-note {
+  resize: vertical;
+}
+label[for="order-note"] {
+  text-transform: none;
 }
 input[type="checkbox"] {
   accent-color: var(--accent);

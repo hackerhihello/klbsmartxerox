@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { api } from "../../convex/ref";
-import { initial, defaults, sizes, quote } from "../../packages/shared";
+import { initial, defaults, quote } from "../../packages/shared";
 import {
   read,
   compose,
@@ -118,15 +118,11 @@ export function Studio({ shop }) {
     [busy, wait] = useState(""),
     [result, preview] = useState<Awaited<ReturnType<typeof compose>>>(),
     [name, N] = useState(""),
+    [note, setNote] = useState(""),
     [method, M] = useState("Cash"),
     [crop, C] = useState(-1);
   const send = useAction(api.files.submit);
-  const card = s.kind === "ID card",
-    photo = s.kind === "Photo";
-  const update = (x) => {
-    change({ ...s, ...x });
-    preview(undefined);
-  };
+  const card = s.kind === "ID card";
   function replace(next) {
     set(next);
     preview(undefined);
@@ -146,30 +142,6 @@ export function Studio({ shop }) {
       wait("");
     }
   }
-  const select = (key, label, options?: any[], type = "number") => (
-    <Field
-      key={key}
-      label={label}
-      value={s[key]}
-      options={options}
-      type={options ? "text" : type}
-      onChange={(value) =>
-        update({
-          [key]: options && typeof s[key] === "number" ? +value : value,
-        })
-      }
-    />
-  );
-  const toggle = (key, label) => (
-    <label className="check">
-      <input
-        type="checkbox"
-        checked={s[key]}
-        onChange={(e) => update({ [key]: e.target.checked })}
-      />
-      {t(label)}
-    </label>
-  );
   const pages = result?.images.length || 0,
     price =
       pages && Number.isInteger(s.copies) && s.copies >= 1 && s.copies <= 100
@@ -193,6 +165,7 @@ export function Studio({ shop }) {
         slug,
         method,
         name,
+        ...(note.trim() ? { note: note.trim() } : {}),
         settings: s,
         price,
         images: result.images,
@@ -383,85 +356,30 @@ export function Studio({ shop }) {
             })}
           </fieldset>
           <fieldset disabled={!!busy} className="panel">
-            <h2>{tr("Print settings", "ಮುದ್ರಣ ಆಯ್ಕೆಗಳು", "प्रिंट सेटिंग्स")}</h2>
-            <div className="fields">
-              {select("paper", "Paper", Object.keys(sizes))}
-              {select("copies", tr("Copies", "ಪ್ರತಿಗಳು", "प्रतियाँ"))}
-              <Field
-                label="Ink"
-                options={["Black & white", "Colour"]}
-                value={s.color ? "Colour" : "Black & white"}
-                onChange={(v) => update({ color: v === "Colour" })}
-              />
-              <Field
-                label="Orientation"
-                options={["Portrait", "Landscape"]}
-                value={s.landscape ? "Landscape" : "Portrait"}
-                onChange={(v) => update({ landscape: v === "Landscape" })}
-              />
-              {card &&
-                select("layout", "Card layout", [
-                  "Vertical",
-                  "Horizontal",
-                  "Grid",
-                  "Single",
-                  "Custom",
-                ])}
-              {card &&
-                s.layout === "Custom" && [
-                  select("x", "Left (mm)"),
-                  select("y", "Top (mm)"),
-                ]}
-              {(card || photo) && [
-                select("w", "Width (mm)"),
-                select("h", "Height (mm)"),
-              ]}
-              {photo && (
-                <>
-                  {select("count", "Photo count")}
-                  {select("bg", "Backdrop fill", undefined, "color")}
-                </>
+            <h2>
+              <label htmlFor="order-note" className="normal-case">
+                {tr("Note (optional)", "ಸೂಚನೆ (ಐಚ್ಛಿಕ)", "नोट (वैकल्पिक)")}
+              </label>
+            </h2>
+            <textarea
+              id="order-note"
+              rows={3}
+              maxLength={500}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder={tr(
+                "Add instructions for the shop",
+                "ಅಂಗಡಿಗೆ ಸೂಚನೆಗಳನ್ನು ನೀಡಿ",
+                "दुकान के लिए निर्देश लिखें",
               )}
-              {!card && !photo && (
-                <>
-                  {select("n", "Pages per side", [1, 2, 4, 6, 9])}
-                  {select("scale", "Scale", ["Fit", "Actual", "Custom"])}
-                  {s.scale === "Custom" && select("percent", "Size (%)")}
-                </>
+            />
+            <small className="subtle">
+              {tr(
+                "Notes go to the shop. They do not change the preview or price.",
+                "ಸೂಚನೆಗಳನ್ನು ಅಂಗಡಿಗೆ ಕಳುಹಿಸಲಾಗುತ್ತದೆ. ಮುನ್ನೋಟ ಅಥವಾ ಬೆಲೆ ಬದಲಾಗುವುದಿಲ್ಲ.",
+                "नोट दुकान को भेजा जाएगा। इससे प्रीव्यू या कीमत नहीं बदलेगी।",
               )}
-              {select("margin", "Margin (mm)")}
-              {select("gap", "Spacing (mm)")}
-              {toggle("auto", "Auto rotate")}
-              {toggle("duplex", "Double-sided")}
-              {toggle("trim", "Trim white space")}
-              {!photo && !card && (
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={s.booklet}
-                    onChange={(e) =>
-                      update(
-                        e.target.checked
-                          ? {
-                              booklet: true,
-                              n: 2,
-                              landscape: true,
-                              duplex: true,
-                              auto: false,
-                            }
-                          : {
-                              booklet: false,
-                              n: 1,
-                              duplex: false,
-                              landscape: false,
-                            },
-                      )
-                    }
-                  />
-                  Booklet
-                </label>
-              )}
-            </div>
+            </small>
           </fieldset>
         </div>
         <aside className="panel stack">

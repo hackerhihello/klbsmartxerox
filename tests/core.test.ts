@@ -317,3 +317,14 @@ test("routing excludes virtual, stale, offline and incompatible printers", async
   expect(route({}, { routes: {} })).toBeUndefined();
   expect(route({}, { routes: {} }, {}, "lab")).toEqual(printer);
 });
+
+test("notes are optional, bounded and visible to the shop", async () => {
+  const { t, files, core, token, request } = await orderFixture();
+  await expect(
+    t.action(files.submit, { ...request, note: "a".repeat(501) }),
+  ).rejects.toThrow("500");
+  await t.action(files.submit, { ...request, note: "  Staple please  " });
+  await t.action(files.submit, { ...request, note: "  " });
+  const { orders } = await t.query(core.dashboard, { token });
+  expect(orders.map((o) => o.note).filter(Boolean)).toEqual(["Staple please"]);
+}, 30000);

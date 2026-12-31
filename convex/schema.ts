@@ -41,6 +41,7 @@ export default defineSchema({
     number: str,
     key: str,
     name: str,
+    note: v.optional(str),
     status: str,
     settings: data,
     pages: num,
