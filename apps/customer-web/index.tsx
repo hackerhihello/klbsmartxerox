@@ -37,9 +37,11 @@ import {
   error,
 } from "../../packages/ui/common";
 import { useMutation } from "convex/react";
+import { pathSlugFrom } from "../../packages/shared/shop-url";
 import Crop from "./Crop";
-const slug = params.get("shop") || "demo",
-  demo = (slug === "demo" && !backend) || !params.has("shop");
+const pathSlug = pathSlugFrom(location.pathname);
+const slug = params.get("shop") ?? pathSlug;
+const demo = !slug || (slug === "demo" && !backend);
 const sample = {
   name: "KLB Print Studio",
   profile: { address: "Jayanagar, Bengaluru", wait: 10, logo: "", upi: "" },
@@ -94,7 +96,7 @@ function Tracking({ id }) {
         ) : (
           <span>Document access closed</span>
         )}
-        <a href={"?shop=" + slug}>{t("New order")}</a>
+        <a href={location.pathname + location.search}>{t("New order")}</a>
       </div>
     </section>
   );
@@ -198,7 +200,7 @@ export function Studio({ shop }) {
       history.replaceState(
         null,
         "",
-        "?shop=" + encodeURIComponent(slug) + "#" + key,
+        location.pathname + location.search + "#" + key,
       );
       if (location.hash === "#" + key) location.reload();
     } catch (e) {

@@ -1,0 +1,6 @@
+{
+  "trailingSlash": false,
+  "rewrites": [
+    { "source": "/:shop([a-zA-Z0-9-]+)", "destination": "/index.html" }
+  ]
+}

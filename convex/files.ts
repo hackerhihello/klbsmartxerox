@@ -43,12 +43,17 @@ export const account = action({
       (!process.env.BOOTSTRAP_KEY || a.token !== process.env.BOOTSTRAP_KEY)
     )
       throw Error("Setup denied");
-    await auth({
+    const result = await auth({
       op: a.op,
       hash: await bcrypt.hash(a.password, 12),
       token: a.token ?? "",
       info: a.info ?? {},
     });
+    if (
+      (a.op === "register" || a.op === "create") &&
+      a.info?.slug === undefined
+    )
+      return { slug: result.slug };
     return null;
   },
 });

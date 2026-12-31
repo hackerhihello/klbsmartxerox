@@ -2,7 +2,8 @@ import { t } from "./locale";
 import { useState } from "react";
 import { useAction, useMutation } from "convex/react";
 import { api } from "../../convex/ref";
-import { Field, error, tr } from "./common";
+import { Field, error, tr, ShopQR } from "./common";
+
 export function Account({
   admin = false,
   op = "login",
@@ -13,17 +14,21 @@ export function Account({
     [login, L] = useState(""),
     [password, P] = useState(""),
     [name, N] = useState(""),
-    [slug, S] = useState(""),
+    [created, S] = useState(""),
     [role, R] = useState("Staff"),
     [secret, K] = useState(""),
     [busy, B] = useState(false);
   const account = useAction(api.files.account);
   const shop = ["create", "register"].includes(mode);
+
   return (
     <form
       className={"stack " + (op === "login" ? "panel narrow" : "")}
       onSubmit={async (e) => {
         e.preventDefault();
+        if (shop && !name.trim()) {
+          return alert("Enter a shop name.");
+        }
         B(true);
         try {
           const session = await account({
@@ -31,20 +36,21 @@ export function Account({
             password,
             op: mode,
             token: mode === "admin" ? secret : token,
-            info: { name, slug, role },
+            info: { name: name.trim(), role },
           });
-          if (session) {
+          if (session?.token) {
             if (admin !== session.admin)
               throw Error("Use the appropriate login portal");
             sessionStorage.setItem(admin ? "admin" : "owner", session.token);
             location.reload();
           } else {
-            alert(
-              mode === "register"
-                ? "Registration received. Await administrator activation."
-                : "Account created",
-            );
+            if (!shop) alert("Account created");
             P("");
+            if (shop) {
+              N("");
+              S(session?.slug || "");
+              L("");
+            }
             set(op);
             done();
           }
@@ -66,16 +72,27 @@ export function Account({
               ? "Add team member"
               : "Initial administrator"}
       </h2>
+      {created && (
+        <section className="stack" role="status">
+          <strong>Shop registered</strong>
+          {op === "login" && (
+            <small>Customers can order after administrator approval.</small>
+          )}
+          <ShopQR slug={created} />
+        </section>
+      )}
       {shop && (
         <>
-          <Field label="Shop name" required value={name} onChange={N} />
           <Field
-            label="Shop URL slug"
+            label="Shop name"
             required
-            pattern="[a-z0-9-]{3,48}"
-            value={slug}
-            onChange={S}
+            maxLength={80}
+            value={name}
+            onChange={N}
           />
+          <small>
+            Your customer link and QR code will be created automatically.
+          </small>
         </>
       )}
       {mode === "admin" && (

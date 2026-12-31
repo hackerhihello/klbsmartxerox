@@ -5,12 +5,13 @@ import { Download, Printer } from "lucide-react";
 export const desktop = (window as any).station;
 export const backend =
   import.meta.env.VITE_CONVEX_URL || localStorage.getItem("klbBackend");
-export const urlFor = (slug: string) =>
-  (import.meta.env.VITE_CUSTOMER_URL ||
+export const customerOrigin = new URL(
+  import.meta.env.VITE_CUSTOMER_URL ||
     localStorage.getItem("klbCustomer") ||
-    location.origin + location.pathname) +
-  "?shop=" +
-  encodeURIComponent(slug);
+    location.href,
+).origin;
+export const urlFor = (slug: string) =>
+  customerOrigin + "/" + encodeURIComponent(slug);
 export const params = new URLSearchParams(location.search);
 export const jump = (query: string) =>
   location.assign(location.pathname + query);
@@ -59,7 +60,7 @@ export function ShopQR({ slug }) {
     <div className="qr">
       <QRCodeSVG value={url} size={148} marginSize={3} />
       <a href={url}>{url}</a>
-      <button onClick={() => window.print()}>
+      <button type="button" onClick={() => window.print()}>
         <Printer />
         Print QR
       </button>

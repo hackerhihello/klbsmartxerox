@@ -1,3 +1,4 @@
+import { slugFromName } from "../packages/shared/shop-url";
 import {
   queryGeneric as query,
   mutationGeneric as mutation,
@@ -69,6 +70,7 @@ export const auth = internal(
       return u.admin;
     }
     let shop,
+      assignedSlug,
       role = "Owner";
     if (op === "staff") {
       shop = (await who(c, token, ["Owner"])).shop;
@@ -86,15 +88,21 @@ export const auth = internal(
       if (op === "create") await who(c, token);
       await limit(c, "signup", 8);
       check(
-        /^[a-z0-9-]{3,48}$/.test(info.slug) &&
+        typeof info?.name === "string" &&
           info.name.trim() &&
-          info.name.length <= 80 &&
-          !(await one(c, "shops", "slug", info.slug)),
-        "Choose a different shop URL or name",
+          info.name.length <= 80,
+        "Enter a shop name",
       );
+      const base = slugFromName(info.name);
+      assignedSlug = base;
+      // Indexed reads and insert share one transaction, including concurrent registrations.
+      for (let i = 2; await one(c, "shops", "slug", assignedSlug); i++) {
+        const suffix = "-" + i;
+        assignedSlug = base.slice(0, 48 - suffix.length) + suffix;
+      }
       shop = await c.db.insert("shops", {
-        slug: info.slug,
-        name: info.name,
+        slug: assignedSlug,
+        name: info.name.trim(),
         active: op === "create",
         open: true,
         until: Date.now() + ttl * (await platform(c)).days,
@@ -111,6 +119,7 @@ export const auth = internal(
       seen: 0,
     });
     if (shop) await c.db.insert("shopMembers", { shop, user, role });
+    if (assignedSlug) return { slug: assignedSlug };
   },
 );
 export const logout = mutation({
