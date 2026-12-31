@@ -58,7 +58,9 @@ function Setup() {
         className="primary"
         onClick={() => {
           if (
-            !/^https:\/\/[a-z0-9-]+\.convex\.cloud$/.test(url) ||
+            !/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)?\.convex\.cloud$/.test(
+              url,
+            ) ||
             !/^https:\/\//.test(web)
           )
             return alert("Enter valid HTTPS addresses");
@@ -121,12 +123,13 @@ function Root() {
               {info === "privacy" ? (
                 <p>
                   Only prepared sheets are submitted. Your shop team and
-                  assigned print station use them to fulfil the order. The shop
-                  may use private Google Drive. Access ends on completion,
+                  assigned print station use them to fulfil the order. Files are
+                  stored privately in Convex. Access ends on completion,
                   cancellation, rejection, deletion request or after 24 hours.
-                  Failed deletions are retried. Billing, order and security
-                  records remain. Keep your tracking link private. A deletion
-                  request cannot recall a sheet already sent to a printer.
+                  Failed deletions are retried. Daily cleanup removes orders,
+                  payments and related records older than 7 days. Keep your
+                  tracking link private. A deletion request cannot recall a
+                  sheet already sent to a printer.
                 </p>
               ) : (
                 <p>

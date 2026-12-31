@@ -5,7 +5,7 @@ import {
 } from "convex/server";
 import { v } from "convex/values";
 import bcrypt from "bcryptjs";
-import { randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import sharp from "sharp";
 import { PDFDocument, degrees } from "pdf-lib";
 import { sizes, initial, quote } from "../packages/shared";
@@ -52,130 +52,7 @@ export const account = action({
     return null;
   },
 });
-const env = process.env,
-  redirect = () => env.CONVEX_SITE_URL + "/drive";
 const db = (c, op, args) => c.runMutation(api.core.storage, { op, ...args });
-function seal(text: string, open = false) {
-  const key = Buffer.from(env.DRIVE_KEY || "", "base64");
-  if (open) {
-    const bytes = Buffer.from(text, "base64"),
-      d = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
-    d.setAuthTag(bytes.subarray(12, 28));
-    return Buffer.concat([d.update(bytes.subarray(28)), d.final()]).toString();
-  }
-  const iv = randomBytes(12),
-    e = createCipheriv("aes-256-gcm", key, iv);
-  const enc = Buffer.concat([e.update(text), e.final()]);
-  return Buffer.concat([iv, e.getAuthTag(), enc]).toString("base64");
-}
-async function oauth(fields) {
-  const r = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    body: new URLSearchParams({
-      client_id: env.GOOGLE_CLIENT_ID!,
-      client_secret: env.GOOGLE_CLIENT_SECRET!,
-      ...fields,
-    }),
-  });
-  if (!r.ok) throw Error("Reconnect Google Drive");
-  return r.json();
-}
-async function drive(access, path, options: any = {}, upload = false) {
-  const r = await fetch(
-    "https://www.googleapis.com/" +
-      (upload ? "upload/" : "") +
-      "drive/v3/" +
-      path,
-    {
-      ...options,
-      headers: { Authorization: "Bearer " + access, ...options.headers },
-    },
-  );
-  if (!r.ok && !(options.method === "DELETE" && r.status === 404))
-    throw Error("Drive request failed. Check storage quota and reconnect.");
-  return r;
-}
-async function connection(c, shop) {
-  const d = await db(c, "connection", { shop });
-  if (!d) throw Error("Drive unavailable");
-  const { access_token } = await oauth({
-    refresh_token: seal(d.refresh, true),
-    grant_type: "refresh_token",
-  });
-  return { ...d, access: access_token };
-}
-export const google = action({
-  args: { token: str, disconnect: v.boolean() },
-  handler: async (c, { token, disconnect }) => {
-    if (disconnect) {
-      const old = await db(c, "disconnect", { token });
-      if (old)
-        await fetch("https://oauth2.googleapis.com/revoke", {
-          method: "POST",
-          body: new URLSearchParams({ token: seal(old.refresh, true) }),
-        });
-      return "";
-    }
-    if (!env.GOOGLE_CLIENT_ID || !env.DRIVE_KEY)
-      throw Error("Configure Drive credentials first");
-    const key = rand();
-    await db(c, "begin", { token, key });
-    return (
-      "https://accounts.google.com/o/oauth2/v2/auth?" +
-      new URLSearchParams({
-        client_id: env.GOOGLE_CLIENT_ID,
-        redirect_uri: redirect(),
-        scope: "https://www.googleapis.com/auth/drive.file",
-        access_type: "offline",
-        prompt: "consent",
-        response_type: "code",
-        state: key,
-      })
-    );
-  },
-});
-export const callback = internal(async (c: any, { key, code }: any) => {
-  const shop = await db(c, "redeem", { key }),
-    g = await oauth({
-      code,
-      redirect_uri: redirect(),
-      grant_type: "authorization_code",
-    });
-  const old = await db(c, "connection", { shop });
-  const about = await (
-    await drive(g.access_token, "about?fields=user(permissionId),storageQuota")
-  ).json();
-  if (old && old.account !== about.user.permissionId)
-    throw Error("Disconnect previous account first");
-  const folder = async (name, parent?) =>
-    (
-      await (
-        await drive(g.access_token, "files", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name,
-            mimeType: "application/vnd.google-apps.folder",
-            parents: parent ? [parent] : undefined,
-          }),
-        })
-      ).json()
-    ).id;
-  const root = old?.root ?? (await folder("KLB Smart Xerox")),
-    folders = old?.folders ?? {};
-  for (const name of ["Pending", "Approved", "Printing", "Temporary"])
-    folders[name] ??= await folder(name, root);
-  await db(c, "save", {
-    shop,
-    value: {
-      root,
-      folders,
-      account: about.user.permissionId,
-      refresh: seal(g.refresh_token),
-      quota: about.storageQuota,
-    },
-  });
-});
 export const submit = action({
   args: {
     slug: str,
@@ -210,7 +87,7 @@ export const submit = action({
       !Object.hasOwn(sizes, s.paper)
     )
       throw Error("Maximum 14 MB of processed sheets");
-    const { shop, mode } = await c.runMutation(api.core.gate, { slug });
+    await c.runMutation(api.core.gate, { slug });
     const pdf = await PDFDocument.create();
     const dims = sizes[s.paper].map((n) => (n * 72) / 25.4);
     if (s.landscape) dims.reverse();
@@ -234,41 +111,8 @@ export const submit = action({
     if (blob.size > 14500000) throw Error("Split into smaller orders");
     const storage: any = { bytes: blob.size },
       key = rand();
-    let access;
     try {
-      if (mode === "Drive") {
-        const d = await connection(c, shop);
-        access = d.access;
-        const b = rand(),
-          body = new Blob([
-            "--" +
-              b +
-              "\r\nContent-Type: application/json\r\n\r\n" +
-              JSON.stringify({
-                name: rand() + ".pdf",
-                parents: [d.folders.Pending],
-              }) +
-              "\r\n--" +
-              b +
-              "\r\nContent-Type: application/pdf\r\n\r\n",
-            blob,
-            "\r\n--" + b + "--",
-          ]);
-        storage.drive = (
-          await (
-            await drive(
-              access,
-              "files?uploadType=multipart",
-              {
-                method: "POST",
-                headers: { "Content-Type": "multipart/related; boundary=" + b },
-                body,
-              },
-              true,
-            )
-          ).json()
-        ).id;
-      } else storage.file = await c.storage.store(blob);
+      storage.file = await c.storage.store(blob);
       await c.runMutation(api.core.add, {
         slug,
         key,
@@ -280,8 +124,6 @@ export const submit = action({
       return key;
     } catch (e) {
       if (storage.file) await c.storage.delete(storage.file);
-      if (storage.drive)
-        await drive(access, "files/" + storage.drive, { method: "DELETE" });
       throw e;
     }
   },
@@ -290,14 +132,7 @@ export const download = action({
   args: { order: v.id("orders"), token: v.optional(str), key: v.optional(str) },
   handler: async (c, a) => {
     const d = await c.runMutation(api.core.access, a);
-    const data = d.file
-      ? await (await c.storage.get(d.file))!.arrayBuffer()
-      : await (
-          await drive(
-            (await connection(c, d.shop)).access,
-            "files/" + d.drive + "?alt=media",
-          )
-        ).arrayBuffer();
+    const data = await (await c.storage.get(d.file))!.arrayBuffer();
     if (!d.edit) return data;
     const pdf = await PDFDocument.load(data);
     for (const page of pdf.getPages()) page.setRotation(degrees(d.edit.angle));
@@ -318,10 +153,6 @@ export const erase = internal(async (c: any, { order }: any) => {
   if (!d) return;
   try {
     if (d.file && (await c.storage.get(d.file))) await c.storage.delete(d.file);
-    if (d.drive)
-      await drive((await connection(c, d.shop)).access, "files/" + d.drive, {
-        method: "DELETE",
-      });
     await db(c, "done", { order });
   } catch {
     await db(c, "retry", { order });

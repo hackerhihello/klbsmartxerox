@@ -143,3 +143,107 @@ test("private order from guest to atomic claim, manual completion and deletion",
   await t.mutation(core.logout, { token });
   await expect(t.query(core.dashboard, { token })).rejects.toThrow();
 }, 60000);
+
+test("daily cleanup removes only expired orders and their dependent data", async () => {
+  const t = convexTest(schema, {
+    ...modules,
+    "../convex/_generated/api.ts": async () => ({}),
+  });
+  const { vi } = await import("vitest");
+  vi.useFakeTimers();
+  try {
+    const day = 86400000,
+      now = Date.now();
+    vi.setSystemTime(now - 8 * day);
+    const shop = await t.run((c) =>
+      c.db.insert("shops", {
+        name: "Pilot",
+        slug: "pilot",
+        active: true,
+        open: true,
+        until: now + day,
+        profile: {},
+      }),
+    );
+    const station = await t.run((c) =>
+      c.db.insert("printStations", {
+        shop,
+        key: "test",
+        name: "Lab",
+        seen: now,
+        routes: {},
+        enabled: true,
+      }),
+    );
+    const create = async (key: string) =>
+      t.run(async (c) => {
+        const order = await c.db.insert("orders", {
+          shop,
+          number: key,
+          key,
+          name: "sample",
+          status: "Completed",
+          settings: initial,
+          pages: 1,
+          price: 2,
+          paid: true,
+          method: "Cash",
+          expires: Date.now() + day,
+          deleted: true,
+          printer: "Lab",
+        });
+        await c.db.insert("orderItems", { shop, order, pages: 1 });
+        await c.db.insert("customers", { shop, order, name: "Sample" });
+        await c.db.insert("payments", {
+          shop,
+          order,
+          amount: 2,
+          method: "Cash",
+        });
+        await c.db.insert("printJobs", {
+          shop,
+          station,
+          order,
+          status: "Completed",
+          printer: "Lab",
+          updated: Date.now(),
+        });
+        await c.db.insert("notifications", {
+          shop,
+          order,
+          data: { number: key },
+        });
+        await c.db.insert("auditLogs", {
+          shop,
+          order,
+          data: { op: "Completed" },
+        });
+        return order;
+      });
+    const old = await create("old");
+    vi.setSystemTime(now - 6 * day);
+    const recent = await create("recent");
+    vi.setSystemTime(now);
+    await t.mutation(api.core.purgeOrders, {});
+    await t.mutation(api.core.purgeOrders, {});
+    await t.run(async (c) => {
+      expect(await c.db.get(old)).toBeNull();
+      expect(await c.db.get(recent)).toBeTruthy();
+      expect(await c.db.get(shop)).toBeTruthy();
+      expect(await c.db.get(station)).toBeTruthy();
+      for (const table of [
+        "orderItems",
+        "customers",
+        "payments",
+        "printJobs",
+        "notifications",
+        "auditLogs",
+      ] as const) {
+        const rows = await c.db.query(table).collect();
+        expect(rows.map((r) => r.order)).toEqual([recent]);
+      }
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});

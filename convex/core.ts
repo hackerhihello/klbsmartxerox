@@ -128,7 +128,7 @@ async function shopInfo(c, slug) {
     ...s,
     open: live(s) && s.open,
     rates: (await one(c, "servicePricing", "shop", s._id)).data,
-    mode: (await one(c, "storageSettings", "shop", s._id))?.data ?? "Temporary",
+    mode: "Convex",
   };
 }
 export const storefront = query({
@@ -178,7 +178,7 @@ export const add = internal(
   ) => {
     const s = await shopInfo(c, slug),
       shop = s._id;
-    check((s.mode === "Drive") === !!storage.drive, "Storage changed");
+    check(storage.file && !storage.drive, "Convex storage required");
     check(
       s.open && price === quote(settings, pages, s.rates),
       "Price or availability changed",
@@ -206,9 +206,9 @@ export const add = internal(
       printer: "",
     });
     await c.db.insert("documents", { shop, order, ...storage });
-    if (name) await c.db.insert("customers", { shop, name });
+    if (name) await c.db.insert("customers", { shop, order, name });
     await c.db.insert("orderItems", { shop, order, pages });
-    await c.db.insert("notifications", { shop, data: { number } });
+    await c.db.insert("notifications", { shop, order, data: { number } });
     return number;
   },
 );
@@ -259,10 +259,6 @@ export const dashboard = query({
       role,
       members,
       shop: { ...(await shopInfo(c, s.slug)), open: s.open },
-      connected: !!(await one(c, "googleDriveConnections", "shop", shop)),
-      quota:
-        (await one(c, "googleDriveConnections", "shop", shop))?.data?.quota ??
-        null,
       orders: (await list("orders")).map(({ key, ...o }) => o),
       stations: (await list("printStations")).map(({ key, ...s }) => s),
       printers: await list("printers"),
@@ -306,11 +302,6 @@ export const settings = mutation({
         check(Number.isFinite(x[k]) && x[k] >= 0 && x[k] <= 100000);
       check(x.discount <= 100 && x.gst <= 100);
       await put(c, "servicePricing", shop, x);
-    } else if (op === "mode") {
-      check(role === "Owner" && ["Temporary", "Convex", "Drive"].includes(x));
-      if (x === "Drive")
-        check(await one(c, "googleDriveConnections", "shop", shop));
-      await put(c, "storageSettings", shop, x);
     } else if (op === "disable") {
       check(c.db.normalizeId("shopMembers", x));
       const m = await c.db.get(x);
@@ -403,6 +394,7 @@ export const edit = mutation({
     );
     await c.db.patch(order, { settings, price, status: "Held" });
     await c.db.insert("auditLogs", {
+      order,
       shop,
       data: { order, user, op: "Layout edited", price },
     });
@@ -479,7 +471,7 @@ export const command = mutation({
       await c.db.patch(order, { status: op });
       if (op !== "Held") await expire(c, { ...o, status: op });
     }
-    await c.db.insert("auditLogs", { shop, data: { user, order, op } });
+    await c.db.insert("auditLogs", { order, shop, data: { user, order, op } });
   },
 });
 export const queue = query({
@@ -537,6 +529,7 @@ export const access = internal(async (c: any, { token, key, order }: any) => {
     await c.db.patch(o.job, { fetched: true });
   } else check((await who(c, token, team)).shop === o.shop);
   await c.db.insert("auditLogs", {
+    order,
     shop: o.shop,
     data: { order, op: key ? "Print download" : "Preview" },
   });
@@ -620,7 +613,6 @@ export const cleanup = internal(async (c: any) => {
   for (const [t, k] of [
     ["sessions", "expires"],
     ["limits", "time"],
-    ["oauth", "expires"],
   ])
     for (const d of await c.db
       .query(t)
@@ -628,48 +620,55 @@ export const cleanup = internal(async (c: any) => {
       .take(100))
       await c.db.delete(d._id);
 });
-export const storage = internal(
-  async (c: any, { op, token, key, shop, order, value }: any) => {
-    if (token) shop = (await who(c, token, ["Owner"])).shop;
-    if (op === "begin") {
-      await c.db.insert("oauth", { shop, key, expires: Date.now() + 600000 });
-      return;
+export const storage = internal(async (c: any, { op, order }: any) => {
+  const d = await one(c, "documents", "order", order),
+    j = await one(c, "documentDeletionJobs", "order", order);
+  if (!j) return null;
+  if (op === "read") return d;
+  if (op === "done") {
+    if (d) await c.db.delete(d._id);
+    await c.db.delete(j._id);
+  } else
+    await c.db.patch(j._id, {
+      attempts: j.attempts + 1,
+      error: "Deletion failed",
+      time: Date.now() + Math.min(3600000, 60000 * 2 ** j.attempts),
+    });
+});
+
+// Keep the file deletion queue independent so failed storage operations
+// can still retry after the related order has left the dashboard.
+export const purgeOrders = internal({
+  args: { cutoff: v.optional(v.number()) },
+  handler: async (c: any, { cutoff }) => {
+    const before = Math.min(cutoff ?? Infinity, Date.now() - 7 * ttl);
+    const orders = await c.db
+      .query("orders")
+      .withIndex("by_creation_time", (q) => q.lt("_creationTime", before))
+      .take(15);
+    let again = orders.length === 15;
+    for (const o of orders) {
+      if (!o.deleted) await expire(c, o);
+      let remaining = false;
+      for (const table of [
+        "auditLogs",
+        "printJobs",
+        "payments",
+        "customers",
+        "notifications",
+        "orderItems",
+      ]) {
+        const rows = await idx(c, table, "order", o._id).take(32);
+        for (const row of rows) {
+          check(row.shop === o.shop);
+          await c.db.delete(row._id);
+        }
+        if (rows.length === 32) remaining = true;
+      }
+      if (remaining) again = true;
+      else await c.db.delete(o._id);
     }
-    if (op === "redeem") {
-      const state = await one(c, "oauth", "key", key);
-      check(state && state.expires > Date.now());
-      await c.db.delete(state._id);
-      return state.shop;
-    }
-    if (op === "save") return put(c, "googleDriveConnections", shop, value);
-    if (op === "disconnect") {
-      check(
-        !(await idx(c, "documents", "shop", shop)
-          .filter((q) => q.neq(q.field("drive"), undefined))
-          .first()),
-        "Delete active Drive documents first",
-      );
-      const old = await one(c, "googleDriveConnections", "shop", shop);
-      if (old) await c.db.delete(old._id);
-      await put(c, "storageSettings", shop, "Temporary");
-      return old?.data ?? null;
-    }
-    if (op === "connection")
-      return (
-        (await one(c, "googleDriveConnections", "shop", shop))?.data ?? null
-      );
-    const d = await one(c, "documents", "order", order),
-      j = await one(c, "documentDeletionJobs", "order", order);
-    if (!j) return null;
-    if (op === "read") return d;
-    if (op === "done") {
-      if (d) await c.db.delete(d._id);
-      await c.db.delete(j._id);
-    } else
-      await c.db.patch(j._id, {
-        attempts: j.attempts + 1,
-        error: "Deletion failed",
-        time: Date.now() + Math.min(3600000, 60000 * 2 ** j.attempts),
-      });
+    if (again)
+      await c.scheduler.runAfter(0, api.core.purgeOrders, { cutoff: before });
   },
-);
+});

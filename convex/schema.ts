@@ -33,7 +33,9 @@ export default defineSchema({
   shopMembers: t({ shop, user, role: str })
     .index("user", ["user"])
     .index("shop", ["shop"]),
-  customers: t({ shop, name: str }).index("shop", ["shop"]),
+  customers: t({ shop, order, name: str })
+    .index("order", ["order"])
+    .index("shop", ["shop"]),
   orders: t({
     shop,
     number: str,
@@ -57,8 +59,7 @@ export default defineSchema({
   documents: t({
     shop,
     order,
-    file: v.optional(v.id("_storage")),
-    drive: v.optional(str),
+    file: v.id("_storage"),
     bytes: num,
   })
     .index("order", ["order"])
@@ -72,6 +73,7 @@ export default defineSchema({
     fetched: v.optional(v.boolean()),
     updated: num,
   })
+    .index("order", ["order"])
     .index("state", ["status", "updated"])
     .index("station", ["station", "status"])
     .index("shop", ["shop"]),
@@ -93,17 +95,16 @@ export default defineSchema({
     .index("shop", ["shop"])
     .index("order", ["order"]),
   subscriptions: scoped(),
-  notifications: scoped(),
-  googleDriveConnections: scoped(),
-  storageSettings: scoped(),
-  auditLogs: scoped(),
+  notifications: t({ shop, order, data })
+    .index("order", ["order"])
+    .index("shop", ["shop"]),
+  auditLogs: t({ shop, order, data })
+    .index("order", ["order"])
+    .index("shop", ["shop"]),
   shopSettings: scoped(),
   documentDeletionJobs: t({ shop, order, time: num, attempts: num, error: str })
     .index("time", ["time"])
     .index("order", ["order"]),
   platform: t({ data }),
   support: scoped(),
-  oauth: t({ shop, key: str, expires: num })
-    .index("expires", ["expires"])
-    .index("key", ["key"]),
 });

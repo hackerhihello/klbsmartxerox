@@ -62,10 +62,8 @@ function Board() {
     Printing: orders.filter((o) => o.status === "Printing").length,
     Completed: done.length,
     "Today’s sales": revenue(today),
-    "This month": revenue(
-      orders.filter(
-        (o) => day(o._creationTime).slice(0, 7) === day(now).slice(0, 7),
-      ),
+    "Last 7 days": revenue(
+      orders.filter((o) => o._creationTime > now - 7 * 86400000),
     ),
     Unpaid: money(
       sum(orders, (o) =>
@@ -189,7 +187,9 @@ function Board() {
               </div>
             );
           })}
-          <small>Based on the latest 500 orders by order date.</small>
+          <small>
+            Latest 500 orders by order date. Records expire after 7 days.
+          </small>
         </section>
       )}
       {tab === "Settings" && <Settings data={data} />}
@@ -469,14 +469,13 @@ function Devices({ stations, printers, online }) {
   );
 }
 function Settings({ data }) {
-  const { shop, role, members, connected } = data,
+  const { shop, role, members } = data,
     [profile, P] = useState(shop.profile),
     [name, N] = useState(shop.name),
     [open, O] = useState(shop.open),
     [rates, R] = useState(shop.rates),
     [message, M] = useState("");
-  const settings = useMutation(api.core.settings),
-    google = useAction(api.files.google);
+  const settings = useMutation(api.core.settings);
   const save = (op, value) =>
     settings({ token, op, value })
       .then(() => alert("Saved"))
@@ -520,34 +519,11 @@ function Settings({ data }) {
         {role === "Owner" && (
           <>
             <h2>Private storage</h2>
-            {data.quota && (
-              <p>
-                Drive at connection · {(data.quota.usage / 1e9).toFixed(2)} GB
-                used
-              </p>
-            )}
-            <Field
-              label="Mode"
-              options={["Temporary", "Convex", ...(connected ? ["Drive"] : [])]}
-              value={shop.mode}
-              onChange={(v) => save("mode", v)}
-            />
-            <button
-              onClick={() =>
-                google({ token, disconnect: false })
-                  .then((url) => location.assign(url))
-                  .catch(error)
-              }
-            >
-              {connected ? "Reconnect" : "Connect"} Google Drive
-            </button>
-            {connected && (
-              <button
-                onClick={() => google({ token, disconnect: true }).catch(error)}
-              >
-                Disconnect
-              </button>
-            )}
+            <p>
+              Convex File Storage · Print files expire on completion or within
+              24 hours. Orders, payments and related records are removed by the
+              daily cleanup after 7 days.
+            </p>
           </>
         )}
       </section>

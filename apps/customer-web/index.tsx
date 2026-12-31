@@ -543,9 +543,7 @@ export function Studio({ shop }) {
             <ShieldCheck />
             {demo
               ? "Files stay on this device."
-              : "Private " +
-                (shop.mode === "Drive" ? "Google Drive" : "Convex") +
-                " storage. Deleted at completion or within 24h, subject to retries."}
+              : "Private Convex storage. Files expire on completion or within 24 hours. Order and payment history is removed after 7 days by daily cleanup."}
           </small>
           <details>
             <summary>{t("Shop prices")}</summary>

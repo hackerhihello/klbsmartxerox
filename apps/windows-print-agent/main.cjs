@@ -90,7 +90,7 @@ else
     }));
     ipcMain.handle("pair", async (_, opts) => {
       const { token, url, routes, start } = opts;
-      if (!/^https:\/\/[a-z0-9-]+\.convex\.cloud$/.test(url))
+      if (!/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)?\.convex\.cloud$/.test(url))
         throw Error("Invalid backend");
       const key = crypto.randomBytes(32).toString("hex");
       await new ConvexHttpClient(url).mutation(anyApi.core.pair, {
