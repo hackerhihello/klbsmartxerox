@@ -1,3 +1,4 @@
+import { validUpi, upiHint, logoHint } from "../packages/shared/shop-profile";
 import { routing } from "../packages/shared/printers";
 import { slugFromName } from "../packages/shared/shop-url";
 import {
@@ -301,10 +302,11 @@ export const settings = mutation({
         !logo ||
           (/^data:image\/(png|jpeg);base64,/.test(logo) &&
             logo.length < 120000),
+        logoHint,
       );
-      check(!upi || /^[\w.-]+@[\w.-]+$/.test(upi));
+      check(validUpi(upi ?? ""), upiHint);
       await c.db.patch(shop, {
-        profile: { address, logo, upi, wait },
+        profile: { address, logo, upi: (upi ?? "").trim(), wait },
         name: x.name,
         open: x.open,
       });

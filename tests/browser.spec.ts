@@ -7,7 +7,7 @@ import { extname } from "node:path";
 
 const server = createServer(async (req, res) => {
   const path =
-    req.url === "/sample-shop" || req.url === "/"
+    req.url === "/?app=owner" || req.url === "/sample-shop" || req.url === "/"
       ? "/index.html"
       : req.url || "";
   const types = {
@@ -240,4 +240,61 @@ test("QR shop accepts a file in one submit and downloads its receipt", async ({
   );
   expect(receipt.getAuthor()).toBe(shop.name);
   expect(receipt.getPageCount()).toBe(1);
+});
+
+test("shop settings flag invalid UPI locally without losing changes", async ({
+  page,
+}) => {
+  await page.addInitScript(() => (sessionStorage.owner = "mock-session"));
+  await page.routeWebSocket(/.*/, (ws) =>
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw));
+      if (m.type !== "ModifyQuerySet") return;
+      const version = { ts: "AAAAAAAAAAA=", identity: 0 };
+      ws.send(
+        JSON.stringify({
+          type: "Transition",
+          startVersion: { ...version, querySet: m.baseVersion },
+          endVersion: { ...version, querySet: m.newVersion },
+          modifications: m.modifications.map((q) => ({
+            type: "QueryUpdated",
+            queryId: q.queryId,
+            logLines: [],
+            value: {
+              shop: {
+                name: "Sample",
+                profile: { upi: "", wait: 10, address: "", logo: "" },
+                open: true,
+                active: true,
+                rates: defaults,
+                slug: "sample",
+              },
+              role: "Owner",
+              orders: [],
+              stations: [],
+              printers: [],
+              members: [],
+            },
+          })),
+        }),
+      );
+    }),
+  );
+  await page.goto("/?app=owner");
+  await page
+    .getByRole("button", { name: "Settings" })
+    .click({ timeout: 10000 });
+  const upi = page.getByLabel("UPI ID (optional)");
+  const save = page.getByRole("button", { name: "Save shop" });
+  await page.getByLabel("Address").fill("Main Road");
+  await upi.fill("1000");
+  await expect(save).toBeDisabled();
+  await expect(page.getByRole("alert")).toContainText("Enter a UPI ID");
+  await upi.fill(" shop@bank ");
+  await upi.blur();
+  await expect(upi).toHaveValue("shop@bank");
+  await expect(save).toBeEnabled();
+  await upi.fill("");
+  await expect(save).toBeEnabled();
+  await expect(page.getByLabel("Address")).toHaveValue("Main Road");
 });

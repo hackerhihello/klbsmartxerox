@@ -1,3 +1,8 @@
+import {
+  validUpi,
+  upiHint,
+  logoHint,
+} from "../../packages/shared/shop-profile";
 import { physical, routing } from "../../packages/shared/printers";
 import { manualPrint } from "./manual";
 import { t, t as translate } from "../../packages/ui/locale";
@@ -585,11 +590,15 @@ function Devices({ stations, printers, online }) {
 function Settings({ data }) {
   const { shop, role, members } = data,
     [profile, P] = useState(shop.profile),
+    [logoError, setLogoError] = useState(""),
+    [readingLogo, setReadingLogo] = useState(false),
     [name, N] = useState(shop.name),
     [open, O] = useState(shop.open),
     [rates, R] = useState(shop.rates),
     [message, M] = useState("");
   const settings = useMutation(api.core.settings);
+  const upi = profile.upi ?? "";
+  const invalidUpi = !validUpi(upi);
   const save = (op, value) =>
     settings({ token, op, value })
       .then(() => alert("Saved"))
@@ -599,35 +608,79 @@ function Settings({ data }) {
       <section className="panel stack">
         <h2>Shop details</h2>
         <Field label="Shop name" value={name} onChange={N} />
-        {["address", "upi", "wait"].map((k) => (
+        <Field
+          label="Address"
+          value={profile.address}
+          onChange={(address) => P({ ...profile, address })}
+        />
+        <div>
           <Field
-            key={k}
-            label={k === "wait" ? "Estimated wait · minutes" : k}
-            type={k === "wait" ? "number" : "text"}
-            value={profile[k]}
-            onChange={(v) => P({ ...profile, [k]: v })}
+            label="UPI ID (optional)"
+            value={upi}
+            placeholder="shop@bank"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-invalid={invalidUpi}
+            aria-describedby="upi-help"
+            onChange={(upi) => P({ ...profile, upi })}
+            onBlur={() => P((prev) => ({ ...prev, upi: upi.trim() }))}
           />
-        ))}
+          <small id="upi-help" role={invalidUpi ? "alert" : undefined}>
+            {invalidUpi
+              ? upiHint
+              : "Use your payment ID, not an amount or PIN. Leave blank for cash only."}
+          </small>
+        </div>
+        <Field
+          label="Estimated wait · minutes"
+          type="number"
+          value={profile.wait}
+          onChange={(wait) => P({ ...profile, wait })}
+        />
         <label>
           Logo · JPG or PNG under 85 KB
           <input
             type="file"
+            disabled={readingLogo}
             accept="image/png,image/jpeg"
             onChange={(e) => {
               const f = e.target.files?.[0];
-              if (f) {
-                const reader = new FileReader();
-                reader.onload = () => P({ ...profile, logo: reader.result });
-                reader.readAsDataURL(f);
+              if (!f) return;
+              setLogoError("");
+              if (
+                !["image/png", "image/jpeg"].includes(f.type) ||
+                f.size >= 85 * 1024
+              ) {
+                e.target.value = "";
+                setLogoError(logoHint + " The current logo is unchanged.");
+                return;
               }
+              const reader = new FileReader();
+              setReadingLogo(true);
+              reader.onload = () =>
+                P((prev) => ({ ...prev, logo: reader.result }));
+              reader.onerror = () =>
+                setLogoError("Could not read this logo. Choose another file.");
+              reader.onloadend = () => setReadingLogo(false);
+              reader.readAsDataURL(f);
             }}
           />
         </label>
+        {logoError && <small role="alert">{logoError}</small>}
         <label className="check">
           <input type="checkbox" checked={open} onChange={() => O(!open)} />
           Accept orders
         </label>
-        <button onClick={() => save("profile", { profile, name, open })}>
+        <button
+          disabled={invalidUpi || readingLogo}
+          onClick={() =>
+            save("profile", {
+              profile: { ...profile, upi: upi.trim() },
+              name,
+              open,
+            })
+          }
+        >
           Save shop
         </button>
         {role === "Owner" && (

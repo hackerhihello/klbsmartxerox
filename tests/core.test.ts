@@ -328,3 +328,30 @@ test("notes are optional, bounded and visible to the shop", async () => {
   const { orders } = await t.query(core.dashboard, { token });
   expect(orders.map((o) => o.note).filter(Boolean)).toEqual(["Staple please"]);
 }, 30000);
+
+test("shop settings distinguish a bad payment ID from missing access", async () => {
+  const { t, core, token } = await orderFixture();
+  const current = async () => (await t.query(core.dashboard, { token })).shop;
+  const shop = await current();
+  const save = (upi: string, logo = "", session = token) =>
+    t.mutation(core.settings, {
+      token: session,
+      op: "profile",
+      value: {
+        name: shop.name,
+        open: shop.open,
+        profile: { ...shop.profile, upi, logo, address: "Test address" },
+      },
+    });
+  await expect(save("1000")).rejects.toThrow("Enter a UPI ID");
+  expect((await current()).profile).toEqual(shop.profile);
+  await expect(save("", "bad logo")).rejects.toThrow("JPG or PNG");
+  await expect(save("", "", "invalid")).rejects.toThrow("Access denied");
+  await save("  shop@bank ");
+  expect((await current()).profile.upi).toBe("shop@bank");
+  await save("  ");
+  expect((await current()).profile).toMatchObject({
+    upi: "",
+    address: "Test address",
+  });
+}, 30000);
