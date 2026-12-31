@@ -158,6 +158,7 @@ function Board() {
             .filter((o) => filter === "All" || o.status === filter)
             .map((o) => (
               <Order
+                shopName={shop.name}
                 key={o._id}
                 o={o}
                 printers={printers}
@@ -248,7 +249,7 @@ function Layout({ o, clear }) {
     </details>
   );
 }
-function Order({ o, printers, stations, now, setup }) {
+function Order({ o, shopName, printers, stations, now, setup }) {
   const command = useMutation(api.core.command),
     get = useAction(api.files.download),
     [device, D] = useState(""),
@@ -468,7 +469,7 @@ function Order({ o, printers, stations, now, setup }) {
         {!o.paid &&
           !["Cancelled", "Rejected"].includes(o.status) &&
           act("Paid", "Mark paid")}
-        <Receipt o={o} />
+        <Receipt o={{ ...o, shop: shopName }} />
       </div>
     </section>
   );

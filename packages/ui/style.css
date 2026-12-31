@@ -446,3 +446,48 @@ a:hover {
     height: 300px;
   }
 }
+
+.quick-order {
+  max-width: 660px;
+  margin: 0 auto;
+}
+.quick-order .shop {
+  margin-bottom: 16px;
+}
+.quick-order .service {
+  min-height: 0;
+  padding: 12px 4px;
+  gap: 6px;
+}
+.quick-order .service svg {
+  width: 22px;
+  height: 22px;
+}
+.quick-order .drop {
+  margin-top: 10px;
+  padding: 16px 8px;
+}
+.quick-order .drop .row {
+  gap: 8px;
+}
+.quick-order .btn {
+  padding: 10px 12px;
+}
+.quick-order .primary {
+  width: 100%;
+  min-height: 52px;
+}
+.quick-order .stack {
+  gap: 12px;
+}
+.quick-order .panel {
+  padding: 16px;
+}
+.quick-order h2 {
+  font-size: 17px;
+  margin-bottom: 8px;
+}
+.quick-order small.row {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}

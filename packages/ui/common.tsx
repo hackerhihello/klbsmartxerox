@@ -1,3 +1,4 @@
+import { billingPdf } from "./billing";
 import { t } from "./locale";
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
@@ -103,38 +104,15 @@ export function Preview({ images }: { images: ArrayBuffer[] }) {
   );
 }
 export async function invoice(o) {
-  const { PDFDocument } = await import("pdf-lib"),
-    pdf = await PDFDocument.create(),
-    p = pdf.addPage([420, 430]);
-  const lines = [
-    "KLB SMART XEROX",
-    o.shop || "Print invoice",
-    "Order " + o.number,
-    new Date(o._creationTime).toLocaleString("en-IN"),
-    o.settings.kind +
-      " / " +
-      o.settings.paper +
-      " / " +
-      (o.settings.color ? "Colour" : "B&W"),
-    o.pages + " sides x " + o.settings.copies + " copies",
-    "INR " + o.price.toFixed(2) + " incl. applicable tax",
-    o.method + " - " + (o.paid ? "Paid" : "Payment due"),
-  ];
-  lines.forEach((l, i) =>
-    p.drawText(l.replace(/[^\x20-\x7e]/g, ""), {
-      x: 30,
-      y: 375 - 42 * i,
-      size: i ? 14 : 21,
-    }),
-  );
+  const bytes = await billingPdf(o);
   download(
-    new Blob([new Uint8Array(await pdf.save())], { type: "application/pdf" }),
+    new Blob([new Uint8Array(bytes)], { type: "application/pdf" }),
     o.number + ".pdf",
   );
 }
 export function Receipt({ o }) {
   return (
-    <button onClick={() => invoice(o)}>
+    <button onClick={() => invoice(o).catch(error)}>
       <Download />
       {t("Receipt")}
     </button>

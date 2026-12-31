@@ -1,3 +1,4 @@
+import { defaults } from "../packages/shared";
 import { test, expect } from "@playwright/test";
 import { PDFDocument } from "pdf-lib";
 import { createServer } from "node:http";
@@ -5,7 +6,10 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 
 const server = createServer(async (req, res) => {
-  const path = req.url === "/" ? "/index.html" : req.url || "";
+  const path =
+    req.url === "/sample-shop" || req.url === "/"
+      ? "/index.html"
+      : req.url || "";
   const types = {
     ".html": "text/html",
     ".css": "text/css",
@@ -135,4 +139,105 @@ test("manual print prepares two pages, requires approval, then clears the frame"
   } finally {
     await vite.close();
   }
+});
+
+test("QR shop accepts a file in one submit and downloads its receipt", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const shop = {
+    name: "Sample Shop",
+    profile: { wait: 5, address: "Main Road", upi: "test@example" },
+    open: true,
+    rates: defaults,
+  };
+  const submissions: any[] = [];
+  await page.routeWebSocket(/.*/, (ws) => {
+    let version = { querySet: 0, ts: "AAAAAAAAAAA=", identity: 0 };
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw));
+      if (m.type === "ModifyQuerySet") {
+        const endVersion = { ...version, querySet: m.newVersion };
+        const modifications = m.modifications.map((q) => ({
+          type: "QueryUpdated",
+          queryId: q.queryId,
+          logLines: [],
+          value: q.udfPath.includes("track")
+            ? {
+                ...submissions[0],
+                shop: shop.name,
+                number: "TESTORDER",
+                _creationTime: Date.now(),
+                pages: 1,
+                paid: true,
+                status: "Completed",
+                deleted: true,
+              }
+            : shop,
+        }));
+        ws.send(
+          JSON.stringify({
+            type: "Transition",
+            startVersion: version,
+            endVersion,
+            modifications,
+          }),
+        );
+        version = endVersion;
+      }
+      if (m.type === "Action") {
+        submissions.push(m.args[0]);
+        ws.send(
+          JSON.stringify({
+            type: "ActionResponse",
+            requestId: m.requestId,
+            success: true,
+            result: "sample-key",
+            logLines: [],
+          }),
+        );
+      }
+    });
+  });
+  await page.goto("/sample-shop");
+  await expect(page.getByText("Sample Shop", { exact: false })).toBeVisible({
+    timeout: 10000,
+  });
+  await expect(
+    page.getByText(/Order summary|Preview sheets|Printed sides/),
+  ).toHaveCount(0);
+  const submit = page.getByRole("button", { name: "Submit order" });
+  await expect(submit).toBeDisabled();
+  const doc = await PDFDocument.create();
+  doc.addPage().drawText("Test");
+  await page
+    .locator("input[type=file]")
+    .first()
+    .setInputFiles({
+      name: "test.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from(await doc.save()),
+    });
+  await page.getByLabel("Note (optional)").fill("Staple");
+  await expect(submit).toBeEnabled();
+  await page.screenshot({ path: "test-results/shop-form.png", fullPage: true });
+  await page.getByRole("button", { name: "UPI" }).click();
+  await submit.click();
+  await expect(page.getByText("#TESTORDER")).toBeVisible({ timeout: 15000 });
+  expect(submissions).toHaveLength(1);
+  expect(submissions[0]).toMatchObject({
+    note: "Staple",
+    method: "UPI",
+    price: 2,
+    slug: "sample-shop",
+  });
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Receipt" }).click();
+  const bill = await download;
+  await bill.saveAs("test-results/shop-receipt.pdf");
+  const receipt = await PDFDocument.load(
+    await readFile("test-results/shop-receipt.pdf"),
+  );
+  expect(receipt.getAuthor()).toBe(shop.name);
+  expect(receipt.getPageCount()).toBe(1);
 });

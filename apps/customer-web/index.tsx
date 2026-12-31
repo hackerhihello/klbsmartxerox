@@ -68,7 +68,7 @@ async function example(kind) {
   const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!)));
   return new File([blob], "Sample.png");
 }
-function Tracking({ id }) {
+function Tracking({ id, shop }) {
   const o = useQuery(api.core.track, { key: id }),
     remove = useMutation(api.core.remove);
   if (!o) return <p>{o === null ? "Order not found" : "Loading…"}</p>;
@@ -78,9 +78,35 @@ function Tracking({ id }) {
       <h1>#{o.number}</h1>
       <h2>{t(o.status)}</h2>
       <p>
-        {o.pages} pages × {o.settings.copies} · {money(o.price)} ·{" "}
-        {o.paid ? "Paid" : "Payment due"}
+        {money(o.price)} ·{" "}
+        {o.paid
+          ? "Paid"
+          : ["Cancelled", "Rejected"].includes(o.status)
+            ? "Closed"
+            : "Payment due"}
       </p>
+      {o.method === "UPI" &&
+        !o.paid &&
+        o.price > 0 &&
+        !["Rejected", "Cancelled"].includes(o.status) &&
+        shop?.profile.upi && (
+          <>
+            <QRCodeSVG
+              marginSize={3}
+              value={
+                "upi://pay?" +
+                new URLSearchParams({
+                  pa: shop.profile.upi,
+                  pn: shop.name,
+                  am: String(o.price),
+                  cu: "INR",
+                })
+              }
+            />
+            <small>{shop.profile.upi} · Shop verifies payment</small>
+          </>
+        )}
+
       <p>Save this private link to track your order.</p>
       <div className="row">
         <Receipt o={o} />
@@ -104,7 +130,7 @@ function Tracking({ id }) {
 export default function Customer() {
   const shop = useQuery(api.core.storefront, demo ? "skip" : { slug });
   const id = location.hash.slice(1);
-  if (id && backend) return <Tracking id={id} />;
+  if (id && backend) return <Tracking id={id} shop={shop} />;
   if (!demo && !backend) return <p>Configure the shop backend first.</p>;
   return demo || shop ? (
     <Studio shop={demo ? sample : shop} />
@@ -117,7 +143,6 @@ export function Studio({ shop }) {
     [s, change] = useState(initial),
     [busy, wait] = useState(""),
     [result, preview] = useState<Awaited<ReturnType<typeof compose>>>(),
-    [name, N] = useState(""),
     [note, setNote] = useState(""),
     [method, M] = useState("Cash"),
     [crop, C] = useState(-1);
@@ -128,47 +153,42 @@ export function Studio({ shop }) {
     preview(undefined);
   }
   async function upload(list) {
-    if (!list.length) return;
+    if (busy || !list.length) return;
     wait("Preparing documents…");
     try {
       if (files.length + list.length > 20) throw Error("20 files maximum");
       const added: Source[] = [];
       for (const f of list) added.push(await read(f, card));
       replace([...files, ...added]);
-      if (card) C(files.length);
+      if (card && demo) C(files.length);
     } catch (e) {
       error(e);
     } finally {
       wait("");
     }
   }
-  const pages = result?.images.length || 0,
-    price =
-      pages && Number.isInteger(s.copies) && s.copies >= 1 && s.copies <= 100
-        ? quote(s, pages, shop.rates)
-        : 0;
   async function action() {
+    if (busy || !files.length || !shop.open) return;
     try {
-      if (s.booklet && (!s.landscape || s.n !== 2 || !s.duplex))
-        throw Error("Booklet requires landscape, 2 pages per side and duplex");
-      if (!result) {
-        wait("Building preview…");
-        preview(await compose(files, s));
-        return;
-      }
       if (demo) {
-        download(result.pdf, "KLB-preview.pdf");
+        if (result) download(result.pdf, "KLB-preview.pdf");
+        else {
+          wait("Building preview…");
+          preview(await compose(files, s));
+        }
         return;
       }
-      wait("Submitting…");
+      wait(tr("Submitting…", "ಕಳುಹಿಸಲಾಗುತ್ತಿದೆ…", "भेज रहे हैं…"));
+      const { images } = await compose(files, s);
+      const price = quote(s, images.length, shop.rates);
       const key = await send({
         slug,
         method,
-        name,
+        name: "",
         ...(note.trim() ? { note: note.trim() } : {}),
         settings: s,
         price,
-        images: result.images,
+        images,
       });
       history.replaceState(
         null,
@@ -199,7 +219,7 @@ export function Studio({ shop }) {
   );
   const r = shop.rates;
   return (
-    <>
+    <div className={demo ? "" : "quick-order"}>
       <div className="shop row">
         {shop.profile.logo ? (
           <img width="52" src={shop.profile.logo} />
@@ -219,10 +239,12 @@ export function Studio({ shop }) {
         </div>
         {demo && <span className="ml-auto badge">Demo · Local only</span>}
       </div>
-      <h1>
-        {tr("What are you printing?", "ಏನು ಮುದ್ರಿಸಬೇಕು?", "क्या प्रिंट करना है?")}
-      </h1>
-      <div className="workspace">
+      {demo && (
+        <h1>
+          {tr("What are you printing?", "ಏನು ಮುದ್ರಿಸಬೇಕು?", "क्या प्रिंट करना है?")}
+        </h1>
+      )}
+      <div className={demo ? "workspace" : "stack"}>
         <div className="stack">
           <div className="grid grid-cols-3 gap-3">
             {[
@@ -237,6 +259,8 @@ export function Studio({ shop }) {
             ].map(([Icon, k, title, amount]: any) => (
               <button
                 key={k}
+                disabled={!!busy}
+                aria-pressed={s.kind === k}
                 className={"service " + (s.kind === k ? "selected" : "")}
                 onClick={() => {
                   if (s.kind === k) return;
@@ -257,7 +281,7 @@ export function Studio({ shop }) {
               >
                 <Icon />
                 <strong>{title}</strong>
-                <small>From {money(amount)}</small>
+                {demo && <small>From {money(amount)}</small>}
               </button>
             ))}
           </div>
@@ -275,14 +299,16 @@ export function Studio({ shop }) {
                 upload(Array.from(e.dataTransfer.files));
               }}
             >
-              <UploadCloud />
-              <strong>
-                {t(
-                  card
-                    ? "Add front first, then back"
-                    : "Drop files here or browse",
-                )}
-              </strong>
+              {demo && <UploadCloud />}
+              {(demo || card) && (
+                <strong>
+                  {t(
+                    card
+                      ? "Add front first, then back"
+                      : "Drop files here or browse",
+                  )}
+                </strong>
+              )}
               <small>PDF, JPG, PNG, WebP · Up to 25 MB each</small>
               <div className="row justify-center">
                 <label className="btn navy">
@@ -292,7 +318,7 @@ export function Studio({ shop }) {
                 <label className="btn">
                   {input(true)}
                   <Camera />
-                  {tr("Camera", "ಕ್ಯಾಮೆರಾ", "कैमरा")}
+                  {tr("Take photo", "ಫೋಟೋ ತೆಗೆಯಿರಿ", "फ़ोटो लें")}
                 </label>
               </div>
               {demo && (
@@ -324,25 +350,28 @@ export function Studio({ shop }) {
                         <ChevronUp />
                       </button>
                     )}
-                    <button
-                      onClick={() => edit({ angle: (f.angle + 90) % 360 })}
-                    >
-                      <RotateCw />
-                      {f.angle}°
-                    </button>
+                    {(demo || f.src) && (
+                      <button
+                        onClick={() => edit({ angle: (f.angle + 90) % 360 })}
+                      >
+                        <RotateCw />
+                        {f.angle}°
+                      </button>
+                    )}
                     {f.src && (
                       <button onClick={() => C(crop === i ? -1 : i)}>
                         {t("Crop")}
                       </button>
                     )}
                     <button
+                      className="ml-auto"
                       title="Remove"
                       onClick={() => replace(files.filter((_, j) => i !== j))}
                     >
                       <Trash2 />
                     </button>
                   </div>
-                  {f.pdf && (
+                  {f.pdf && f.pdf.numPages > 1 && (
                     <Field
                       label={f.pdf.numPages + " pages · blank for all"}
                       placeholder="3,1-2"
@@ -363,7 +392,7 @@ export function Studio({ shop }) {
             </h2>
             <textarea
               id="order-note"
-              rows={3}
+              rows={2}
               maxLength={500}
               value={note}
               onChange={(e) => setNote(e.target.value)}
@@ -373,71 +402,24 @@ export function Studio({ shop }) {
                 "दुकान के लिए निर्देश लिखें",
               )}
             />
-            <small className="subtle">
-              {tr(
-                "Notes go to the shop. They do not change the preview or price.",
-                "ಸೂಚನೆಗಳನ್ನು ಅಂಗಡಿಗೆ ಕಳುಹಿಸಲಾಗುತ್ತದೆ. ಮುನ್ನೋಟ ಅಥವಾ ಬೆಲೆ ಬದಲಾಗುವುದಿಲ್ಲ.",
-                "नोट दुकान को भेजा जाएगा। इससे प्रीव्यू या कीमत नहीं बदलेगी।",
-              )}
-            </small>
           </fieldset>
         </div>
-        <aside className="panel stack">
-          <h2>{tr("Order summary", "ಆರ್ಡರ್ ವಿವರ", "ऑर्डर विवरण")}</h2>
-          {result ? (
-            <Preview images={result.images} />
-          ) : (
-            <div className="placeholder">
-              <Files />
-              <p>{t("Preview your sheets here")}</p>
+        <div className={demo ? "panel stack" : "stack"}>
+          {demo && result && <Preview images={result.images} />}
+          {!demo && shop.profile.upi && (
+            <div className="row">
+              {["Cash", "UPI"].map((m) => (
+                <button
+                  key={m}
+                  disabled={!!busy}
+                  aria-pressed={method === m}
+                  className={method === m ? "navy" : ""}
+                  onClick={() => M(m)}
+                >
+                  {m}
+                </button>
+              ))}
             </div>
-          )}
-          <div className="line">
-            <span>
-              {s.paper} · {s.color ? "Colour" : "B&W"}
-            </span>
-            <strong>{s.copies}×</strong>
-          </div>
-          <div className="line">
-            <span>{t("Printed sides")}</span>
-            <strong>{pages ? pages * s.copies : "—"}</strong>
-          </div>
-          <div className="line total">
-            {tr("Total", "ಒಟ್ಟು", "कुल")}
-            <b>{pages ? money(price) : "—"}</b>
-          </div>
-          {!demo && (
-            <>
-              <Field
-                label="Name (optional)"
-                maxLength={60}
-                value={name}
-                onChange={N}
-              />
-              <Field
-                label="Payment"
-                value={method}
-                options={shop.profile.upi ? ["Cash", "UPI"] : ["Cash"]}
-                onChange={M}
-              />
-              {method === "UPI" && price > 0 && (
-                <>
-                  <QRCodeSVG
-                    marginSize={3}
-                    value={
-                      "upi://pay?" +
-                      new URLSearchParams({
-                        pa: shop.profile.upi,
-                        pn: shop.name,
-                        am: String(price),
-                        cu: "INR",
-                      })
-                    }
-                  />
-                  <small>{shop.profile.upi} · Shop verifies payment</small>
-                </>
-              )}
-            </>
           )}
           <button
             className="primary"
@@ -452,7 +434,7 @@ export function Studio({ shop }) {
             onClick={action}
           >
             {busy ||
-              (!result
+              (demo && !result
                 ? tr("Preview sheets", "ಮುನ್ನೋಟ", "पूर्वावलोकन")
                 : demo
                   ? t("Download PDF")
@@ -463,19 +445,10 @@ export function Studio({ shop }) {
             <ShieldCheck />
             {demo
               ? "Files stay on this device."
-              : "Private Convex storage. Files expire on completion or within 24 hours. Order and payment history is removed after 7 days by daily cleanup."}
+              : "Files are deleted after printing or within 24 hours. Order history is kept for 7 days."}
           </small>
-          <details>
-            <summary>{t("Shop prices")}</summary>
-            {Object.entries(r).map(([k, v]: any) => (
-              <div className="line" key={k}>
-                {k}
-                <b>{v}</b>
-              </div>
-            ))}
-          </details>
-        </aside>
+        </div>
       </div>
-    </>
+    </div>
   );
 }
