@@ -1,0 +1,16 @@
+node_modules
+dist
+release
+.env*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.log
+.convex
+test-results
+playwright-report
+.gradle
+local.properties
+android/**/build
+desktop-build

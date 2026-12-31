@@ -1,0 +1,145 @@
+import { expect, test } from "vitest";
+import { convexTest } from "convex-test";
+import schema from "../convex/schema";
+import { api } from "../convex/ref";
+import { quote, initial, selectPages, impose } from "../packages/shared";
+import sharp from "sharp";
+import { PDFDocument } from "pdf-lib";
+const modules = import.meta.glob("../convex/**/*.ts");
+test("pricing, ordered ranges and booklet", () => {
+  expect(quote({ ...initial, duplex: true, copies: 2 }, 3)).toBe(10);
+  expect(selectPages("4,2-3", 4)).toEqual([4, 2, 3]);
+  expect(() => selectPages("0", 5)).toThrow();
+  expect(impose([1, 2, 3, 4], true)).toEqual([4, 1, 2, 3]);
+});
+test("private order from guest to atomic claim, manual completion and deletion", async () => {
+  const t = convexTest(schema, {
+    ...modules,
+    "../convex/_generated/api.ts": async () => ({}),
+  });
+  const { core, files } = api;
+  const key = "station".repeat(8),
+    slug = "sample";
+  const owner = async (slug: string) => {
+    const login = slug + "@example.test",
+      password = crypto.randomUUID();
+    await t.action(files.account, {
+      op: "register",
+      login,
+      password,
+      info: { slug, name: slug },
+    });
+    const { token } = await t.action(files.account, {
+      op: "login",
+      login,
+      password,
+    });
+    await t.run(async (c) => {
+      const s = await c.db
+        .query("shops")
+        .withIndex("slug", (q) => q.eq("slug", slug))
+        .unique();
+      await c.db.patch(s!._id, { active: true });
+    });
+    return token;
+  };
+  const token = await owner(slug),
+    other = await owner("other");
+  await t.mutation(core.pair, { token, key, name: "Test station" });
+  await t.mutation(core.heartbeat, {
+    key,
+    printers: [{ name: "Lab" }],
+    routes: { mono: "Lab" },
+  });
+  const jpeg = await sharp({
+    create: { width: 210, height: 297, channels: 3, background: "white" },
+  })
+    .jpeg()
+    .toBuffer();
+  const request = {
+    slug,
+    settings: initial,
+    price: 2,
+    images: [new Uint8Array(jpeg).buffer],
+    name: "",
+    method: "UPI",
+  };
+  await expect(
+    t.action(files.submit, { ...request, price: 1 }),
+  ).rejects.toThrow();
+  await expect(
+    t.action(files.submit, {
+      ...request,
+      settings: { ...initial, extra: "bad" },
+    }),
+  ).rejects.toThrow();
+  await expect(
+    t.action(files.submit, { ...request, images: [new ArrayBuffer(50)] }),
+  ).rejects.toThrow();
+  const guest = await t.action(files.submit, request);
+  expect((await t.query(core.track, { key: guest })).paid).toBe(false);
+  const order = (await t.query(core.dashboard, { token })).orders[0]._id;
+  expect(await t.query(core.queue, { key })).toEqual([]);
+  await expect(
+    t.action(files.download, { token: other, order }),
+  ).rejects.toThrow();
+  await expect(
+    t.mutation(core.command, { token: other, order, op: "Approve" }),
+  ).rejects.toThrow();
+  await t.mutation(core.edit, {
+    token,
+    order,
+    angle: 90,
+    reverse: true,
+    duplex: false,
+  });
+  expect(
+    (await PDFDocument.load(await t.action(files.download, { order, token })))
+      .getPage(0)
+      .getRotation().angle,
+  ).toBe(90);
+  await t.mutation(core.command, { token, order, op: "Approve" });
+  await expect(
+    t.mutation(core.command, { token, order, op: "Approve" }),
+  ).rejects.toThrow();
+  const [id] = await t.query(core.queue, { key });
+  const claim = () => t.mutation(core.job, { key, id, status: "Printing" });
+  expect((await Promise.all([claim(), claim()])).filter(Boolean)).toHaveLength(
+    1,
+  );
+  expect(
+    (
+      await PDFDocument.load(await t.action(files.download, { order, key }))
+    ).getPageCount(),
+  ).toBe(1);
+  await expect(t.action(files.download, { order, key })).rejects.toThrow();
+  await t.mutation(core.job, { key, id, status: "Sent" });
+  expect((await t.query(core.track, { key: guest })).status).toBe("Sent");
+  await t.mutation(core.command, { token, order, op: "Paid" });
+  await expect(
+    t.mutation(core.command, { token, order, op: "Paid" }),
+  ).rejects.toThrow();
+  await t.mutation(core.command, { token, order, op: "Completed" });
+  await expect(t.action(files.download, { order, token })).rejects.toThrow();
+  await new Promise((r) => setTimeout(r, 150));
+  expect(await t.run((c) => c.db.query("documents").collect())).toHaveLength(0);
+  const guest2 = await t.action(files.submit, request);
+  const order2 = (await t.query(core.dashboard, { token })).orders[0]._id;
+  await t.mutation(core.command, { token, order: order2, op: "Approve" });
+  const [id2] = await t.query(core.queue, { key });
+  await t.mutation(core.job, { id: id2, key, status: "Printing" });
+  await t.run((c) => c.db.patch(id2, { updated: Date.now() - 400000 }));
+  await t.mutation(core.cleanup, {});
+  expect((await t.query(core.track, { key: guest2 })).status).toBe("Uncertain");
+  expect(await t.query(core.queue, { key })).toEqual([]);
+  await t.mutation(core.command, { token, order: order2, op: "Reprint" });
+  const [retry] = await t.query(core.queue, { key });
+  expect(retry).not.toBe(id2);
+  await t.mutation(core.remove, { key: guest2 });
+  expect(await t.query(core.queue, { key })).toEqual([]);
+  await expect(
+    t.action(files.download, { token, order: order2 }),
+  ).rejects.toThrow();
+  await t.mutation(core.logout, { token });
+  await expect(t.query(core.dashboard, { token })).rejects.toThrow();
+}, 60000);

@@ -1,0 +1,600 @@
+import { t, t as translate } from "../../packages/ui/locale";
+import { useState, useEffect, useRef } from "react";
+import { useQuery, useMutation, useAction } from "convex/react";
+import { Bell, Printer, Eye, CheckCircle2 } from "lucide-react";
+import { api } from "../../convex/ref";
+import {
+  desktop,
+  backend,
+  Field,
+  money,
+  ShopQR,
+  Receipt,
+  error,
+  tr,
+  Preview,
+} from "../../packages/ui/common";
+import { Account, Logout } from "../../packages/ui/login";
+import { read, compose } from "../../packages/document-processing";
+import { initial } from "../../packages/shared";
+const token = sessionStorage.owner;
+export default function Owner() {
+  return token ? <Board /> : <Account />;
+}
+function Board() {
+  const data = useQuery(api.core.dashboard, { token }),
+    [tab, T] = useState("Orders"),
+    [filter, F] = useState("All"),
+    [now, tick] = useState(Date.now()),
+    audio = useRef<AudioContext | null>(null),
+    last = useRef("");
+  useEffect(() => {
+    const t = setInterval(() => tick(Date.now()), 15000);
+    return () => clearInterval(t);
+  }, []);
+  const newest = data?.orders[0]?._id;
+  useEffect(() => {
+    if (newest && last.current && newest !== last.current && audio.current) {
+      const a = audio.current,
+        n = a.createOscillator();
+      n.connect(a.destination);
+      n.start();
+      n.stop(a.currentTime + 0.2);
+    }
+    if (data) last.current = newest || "empty";
+  }, [newest, data]);
+  if (!data) return <p>Connecting…</p>;
+  const { shop, orders, stations, printers, role } = data;
+  const day = (d) =>
+    new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const today = orders.filter((o) => day(o._creationTime) === day(now)),
+    done = today.filter((o) => o.status === "Completed");
+  const sum = (a, fn) => a.reduce((v, o) => v + fn(o), 0);
+  const revenue = (a) => money(sum(a, (o) => (o.paid ? o.price : 0)));
+  const pages = (a) => sum(a, (o) => o.pages * o.settings.copies);
+  const online = (p) =>
+    stations.some(
+      (s) => s.enabled && s._id === p.station && s.seen > now - 60000,
+    ) && !p.data.error;
+  const stats = {
+    Today: today.length,
+    Pending: orders.filter((o) => o.status === "Pending").length,
+    Printing: orders.filter((o) => o.status === "Printing").length,
+    Completed: done.length,
+    "Today’s sales": revenue(today),
+    "This month": revenue(
+      orders.filter(
+        (o) => day(o._creationTime).slice(0, 7) === day(now).slice(0, 7),
+      ),
+    ),
+    Unpaid: money(
+      sum(orders, (o) =>
+        !o.paid && !["Cancelled", "Rejected"].includes(o.status) ? o.price : 0,
+      ),
+    ),
+    "Printers online": printers.filter(online).length,
+  };
+  return (
+    <div className="stack">
+      <div className="row justify-between">
+        <div>
+          <small>
+            {role} / {shop.active ? "Active" : "Awaiting activation"}
+          </small>
+          <h1>{shop.name}</h1>
+        </div>
+        <div className="row">
+          <button
+            onClick={async (e) => {
+              const b = e.currentTarget;
+              audio.current ??= new AudioContext();
+              await audio.current.resume();
+              b.textContent = "Sound on";
+            }}
+          >
+            <Bell />
+            Enable sound
+          </button>
+          <Logout token={token} />
+        </div>
+      </div>
+      <div className="stats">
+        {Object.entries(stats).map(([k, v]) => (
+          <div key={k}>
+            {t(k)}
+            <b>{String(v)}</b>
+          </div>
+        ))}
+      </div>
+      <div className="row">
+        {[
+          "Orders",
+          "Reports",
+          "Printers",
+          "Shop QR",
+          ...(role !== "Staff" ? ["Settings"] : []),
+        ].map((t) => (
+          <button
+            className={t === tab ? "navy" : ""}
+            key={t}
+            onClick={() => T(t)}
+          >
+            {translate(t)}
+          </button>
+        ))}
+      </div>
+      {tab === "Orders" && (
+        <>
+          <div className="row justify-between">
+            <h2>{tr("Live queue", "ಲೈವ್ ಸರದಿ", "लाइव कतार")}</h2>
+            <Field
+              options={[
+                "All",
+                "Pending",
+                "Held",
+                "Approved",
+                "Printing",
+                "Failed",
+                "Uncertain",
+                "Sent",
+                "Completed",
+                "Cancelled",
+                "Rejected",
+              ]}
+              value={filter}
+              onChange={F}
+            />
+          </div>
+          {!orders.length && (
+            <div className="panel">
+              <h2>Ready for orders</h2>
+              <p>Display your shop QR at the counter.</p>
+              <ShopQR slug={shop.slug} />
+            </div>
+          )}
+          {orders
+            .filter((o) => filter === "All" || o.status === filter)
+            .map((o) => (
+              <Order key={o._id} o={o} printers={printers.filter(online)} />
+            ))}
+        </>
+      )}
+      {tab === "Shop QR" && (
+        <section className="panel">
+          <ShopQR slug={shop.slug} />
+        </section>
+      )}
+      {tab === "Reports" && (
+        <section className="panel">
+          <h2>Printed today · {pages(done)} sides</h2>
+          <p>
+            B&W {pages(done.filter((o) => !o.settings.color))} · Colour{" "}
+            {pages(done.filter((o) => o.settings.color))}
+          </p>
+          <h2>Paid orders · last seven days</h2>
+          {Array.from({ length: 7 }, (_, i) => {
+            const date = day(now - i * 86400000),
+              a = orders.filter((o) => day(o._creationTime) === date);
+            return (
+              <div className="line" key={date}>
+                {date}
+                <meter
+                  value={sum(a, (o) => (o.paid ? o.price : 0))}
+                  max={Math.max(
+                    1,
+                    sum(orders, (o) => o.price),
+                  )}
+                />
+                {revenue(a)}
+              </div>
+            );
+          })}
+          <small>Based on the latest 500 orders by order date.</small>
+        </section>
+      )}
+      {tab === "Settings" && <Settings data={data} />}
+      {tab === "Printers" && <Devices {...{ stations, printers, online }} />}
+    </div>
+  );
+}
+function Layout({ o, clear }) {
+  const [angle, A] = useState(o.settings.edit?.angle ?? 0),
+    [reverse, R] = useState(o.settings.edit?.reverse ?? false),
+    [duplex, D] = useState(o.settings.duplex);
+  const edit = useMutation(api.core.edit);
+  return (
+    <details>
+      <summary>{t("Edit layout")}</summary>
+      <div className="row">
+        <Field
+          label="Rotation from original"
+          value={angle}
+          options={[0, 90, 180, 270]}
+          onChange={(v) => A(+v)}
+        />
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={reverse}
+            onChange={() => R(!reverse)}
+          />
+          Reverse pages
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={duplex} onChange={() => D(!duplex)} />
+          Duplex
+        </label>
+        <button
+          onClick={() =>
+            edit({ token, order: o._id, angle, reverse, duplex })
+              .then(clear)
+              .catch(error)
+          }
+        >
+          Apply and recalculate
+        </button>
+      </div>
+    </details>
+  );
+}
+function Order({ o, printers }) {
+  const command = useMutation(api.core.command),
+    get = useAction(api.files.download),
+    [device, D] = useState(""),
+    [images, I] = useState<ArrayBuffer[]>(),
+    [busy, B] = useState(false);
+  const s = o.settings,
+    ready = ["Pending", "Held"].includes(o.status),
+    sent = ["Sent", "Failed", "Uncertain"].includes(o.status);
+  function act(op, label = op, primary = false) {
+    return (
+      <button
+        disabled={busy}
+        className={primary ? "primary" : ""}
+        onClick={async () => {
+          if (
+            ["Reprint", "Paid", "Completed", "Cancelled", "Rejected"].includes(
+              op,
+            ) &&
+            !confirm(
+              op === "Reprint"
+                ? "Check the printer first. A second copy may print. Continue?"
+                : op === "Paid"
+                  ? "Have you independently verified payment?"
+                  : op === "Completed"
+                    ? "Confirm physical output and delete document?"
+                    : label + "?",
+            )
+          )
+            return;
+          B(true);
+          try {
+            await command({
+              token,
+              order: o._id,
+              op,
+              ...(device ? { printer: device } : {}),
+            });
+          } catch (e) {
+            error(e);
+          } finally {
+            B(false);
+          }
+        }}
+      >
+        {primary && <Printer />}
+        {t(label)}
+      </button>
+    );
+  }
+  return (
+    <section className="panel stack">
+      <div className="row justify-between">
+        <h2>
+          #{o.number} {o.name} <small className="tag">{t(o.status)}</small>
+        </h2>
+        <strong>
+          {money(o.price)} · {o.method} {o.paid ? "✓ Paid" : "due"}
+        </strong>
+      </div>
+      <div>
+        {s.kind} · {o.pages} sides × {s.copies} · {s.paper} ·{" "}
+        {s.color ? "Colour" : "B&W"} · {s.duplex ? "Duplex" : "Single"} ·{" "}
+        {s.landscape ? "Landscape" : "Portrait"} ·{" "}
+        {o.printer || "Automatic routing"} ·{" "}
+        {new Date(o._creationTime).toLocaleString()}
+      </div>
+      {ready && !o.paid && !o.deleted && (
+        <Layout o={o} clear={() => I(undefined)} />
+      )}
+      {images && !o.deleted && <Preview images={images} />}
+      <div className="row">
+        {!o.deleted && (
+          <button
+            disabled={busy}
+            onClick={async () => {
+              if (images) return I(undefined);
+              B(true);
+              try {
+                const f = await read(
+                  new File([await get({ token, order: o._id })], "preview.pdf"),
+                  false,
+                );
+                I(
+                  (
+                    await compose([f], {
+                      ...initial,
+                      paper: s.paper,
+                      landscape: s.landscape,
+                      color: true,
+                      margin: 0,
+                      auto: false,
+                    })
+                  ).images,
+                );
+              } catch (e) {
+                error(e);
+              } finally {
+                B(false);
+              }
+            }}
+          >
+            <Eye />
+            {images ? "Hide" : t("Preview")}
+          </button>
+        )}
+        {(ready || sent) && !o.deleted && (
+          <select value={device} onChange={(e) => D(e.target.value)}>
+            <option value="">Default printer</option>
+            {printers.map((p) => (
+              <option key={p._id} value={p._id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        )}
+        {ready && (
+          <>
+            {act("Approve", "Approve & print", true)}
+            {o.status !== "Held" && act("Held", "Hold")}
+            {act("Rejected", "Reject")}
+          </>
+        )}
+        {sent && (
+          <>
+            {!o.deleted && act("Reprint")}
+            {act("Completed", "Confirm completion")}
+          </>
+        )}
+        {(ready || sent || o.status === "Approved") &&
+          act("Cancelled", "Cancel")}
+        {!o.paid &&
+          !["Cancelled", "Rejected"].includes(o.status) &&
+          act("Paid", "Mark paid")}
+        <Receipt o={o} />
+      </div>
+    </section>
+  );
+}
+function Devices({ stations, printers, online }) {
+  const [local, L] = useState<any>(),
+    settings = useMutation(api.core.settings);
+  useEffect(() => {
+    desktop?.devices().then(L).catch(error);
+  }, []);
+  return (
+    <section className="panel stack">
+      <h2>Print stations</h2>
+      {!stations.length && (
+        <p>Sign in through the Windows app and pair a computer.</p>
+      )}
+      {stations.map((s) => (
+        <div key={s._id}>
+          <div className="line">
+            {s.name} ·{" "}
+            {s.enabled ? new Date(s.seen).toLocaleTimeString() : "Revoked"}
+            {s.enabled && (
+              <button
+                onClick={() =>
+                  settings({ token, op: "revoke", value: s._id }).catch(error)
+                }
+              >
+                Revoke
+              </button>
+            )}
+          </div>
+          {printers
+            .filter((p) => p.station === s._id)
+            .map((p) => (
+              <p key={p._id}>
+                {p.name} · {online(p) ? "Online" : p.data.error || "Offline"} ·{" "}
+                {p.data.color ? "Colour" : "Mono"} {p.data.duplex && "Duplex"} ·{" "}
+                {p.data.sizes?.join(", ")}
+              </p>
+            ))}
+        </div>
+      ))}
+      {local && (
+        <>
+          <h2>Windows routing</h2>
+          {["mono", "colour", "photo"].map((k) => (
+            <Field
+              key={k}
+              label={k}
+              options={["", ...local.printers.map((p) => p.name)]}
+              value={local.routes[k] || ""}
+              onChange={(v) =>
+                L({ ...local, routes: { ...local.routes, [k]: v } })
+              }
+            />
+          ))}
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={local.start}
+              onChange={(e) => L({ ...local, start: e.target.checked })}
+            />
+            Start with Windows
+          </label>
+          <button
+            className="primary"
+            onClick={() =>
+              desktop
+                .pair({
+                  token,
+                  url: backend,
+                  routes: local.routes,
+                  start: local.start,
+                })
+                .then(() => alert("Station paired"))
+                .catch(error)
+            }
+          >
+            Pair this computer
+          </button>
+          {local.printers.map((p) => (
+            <button
+              key={p.name}
+              onClick={() =>
+                confirm("Print a physical test page?") &&
+                desktop.test(p.name).catch(error)
+              }
+            >
+              Test · {p.name}
+            </button>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+function Settings({ data }) {
+  const { shop, role, members, connected } = data,
+    [profile, P] = useState(shop.profile),
+    [name, N] = useState(shop.name),
+    [open, O] = useState(shop.open),
+    [rates, R] = useState(shop.rates),
+    [message, M] = useState("");
+  const settings = useMutation(api.core.settings),
+    google = useAction(api.files.google);
+  const save = (op, value) =>
+    settings({ token, op, value })
+      .then(() => alert("Saved"))
+      .catch(error);
+  return (
+    <div className="grid gap-5 md:grid-cols-2">
+      <section className="panel stack">
+        <h2>Shop details</h2>
+        <Field label="Shop name" value={name} onChange={N} />
+        {["address", "upi", "wait"].map((k) => (
+          <Field
+            key={k}
+            label={k === "wait" ? "Estimated wait · minutes" : k}
+            type={k === "wait" ? "number" : "text"}
+            value={profile[k]}
+            onChange={(v) => P({ ...profile, [k]: v })}
+          />
+        ))}
+        <label>
+          Logo · JPG or PNG under 85 KB
+          <input
+            type="file"
+            accept="image/png,image/jpeg"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) {
+                const reader = new FileReader();
+                reader.onload = () => P({ ...profile, logo: reader.result });
+                reader.readAsDataURL(f);
+              }
+            }}
+          />
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={open} onChange={() => O(!open)} />
+          Accept orders
+        </label>
+        <button onClick={() => save("profile", { profile, name, open })}>
+          Save shop
+        </button>
+        {role === "Owner" && (
+          <>
+            <h2>Private storage</h2>
+            {data.quota && (
+              <p>
+                Drive at connection · {(data.quota.usage / 1e9).toFixed(2)} GB
+                used
+              </p>
+            )}
+            <Field
+              label="Mode"
+              options={["Temporary", "Convex", ...(connected ? ["Drive"] : [])]}
+              value={shop.mode}
+              onChange={(v) => save("mode", v)}
+            />
+            <button
+              onClick={() =>
+                google({ token, disconnect: false })
+                  .then((url) => location.assign(url))
+                  .catch(error)
+              }
+            >
+              {connected ? "Reconnect" : "Connect"} Google Drive
+            </button>
+            {connected && (
+              <button
+                onClick={() => google({ token, disconnect: true }).catch(error)}
+              >
+                Disconnect
+              </button>
+            )}
+          </>
+        )}
+      </section>
+      <section className="panel stack">
+        <h2>Service pricing · INR</h2>
+        <div className="fields">
+          {Object.keys(rates).map((k) => (
+            <Field
+              key={k}
+              label={k}
+              type="number"
+              value={rates[k]}
+              onChange={(v) => R({ ...rates, [k]: v })}
+            />
+          ))}
+        </div>
+        <button className="primary" onClick={() => save("rates", rates)}>
+          Save prices
+        </button>
+      </section>
+      {role === "Owner" && (
+        <section className="panel stack">
+          <Account op="staff" token={token} />
+          {members.map((m) => (
+            <div className="line" key={m._id}>
+              {m.login} · {m.role}
+              {m.role !== "Owner" && (
+                <button onClick={() => save("disable", m._id)}>Disable</button>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+      <section className="panel stack">
+        <h2>Support</h2>
+        <Field label="Message" value={message} onChange={M} />
+        <button disabled={!message} onClick={() => save("support", message)}>
+          Send to admin
+        </button>
+        <button
+          onClick={() =>
+            confirm("Request account deletion?") && save("deleteAccount", true)
+          }
+        >
+          Request account deletion
+        </button>
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,57 @@
+{
+  "name": "klb-smart-xerox",
+  "version": "1.0.0",
+  "main": "apps/windows-print-agent/main.cjs",
+  "scripts": {
+    "test": "vitest run tests/core.test.ts",
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "owner": "vite build --mode owner",
+    "admin": "vite build --mode admin",
+    "mobile": "vite build --mode owner && cap sync android",
+    "windows": "vite build --mode owner && node build-windows.cjs",
+    "e2e": "vite build --outDir release/customer && playwright test",
+    "web": "vite build --outDir release/customer && vite build --mode owner --outDir release/owner && vite build --mode admin --outDir release/admin"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
+    "@techstark/opencv-js": "^5.0.0-release.1",
+    "bcryptjs": "^3.0.3",
+    "convex": "^1.48.0",
+    "lucide-react": "^1.97.0",
+    "pdf-lib": "^1.17.1",
+    "pdf-to-printer": "^5.8.1",
+    "pdfjs-dist": "^6.5.438",
+    "qrcode.react": "^4.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.11",
+    "@playwright/test": "^1.66.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "convex-test": "^0.0.76",
+    "electron": "^41.7.1",
+    "electron-builder": "^26.18.0",
+    "node": "^22.24.0",
+    "prettier": "^3.10.3",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "ws": "8.23.0"
+  },
+  "private": true
+}
