@@ -6,6 +6,44 @@ import { quote, initial, selectPages, impose } from "../packages/shared";
 import sharp from "sharp";
 import { PDFDocument } from "pdf-lib";
 const modules = import.meta.glob("../convex/**/*.ts");
+test("first administrator requires setup and can sign in after key removal", async () => {
+  const t = convexTest(schema, {
+    ...modules,
+    "../convex/_generated/api.ts": async () => ({}),
+  });
+  const { vi } = await import("vitest");
+  const login = "admin@example.test",
+    password = crypto.randomUUID();
+  const token = crypto.randomUUID();
+  const credentials = { login, password };
+  const signIn = () =>
+    t.action(api.files.account, { op: "login", ...credentials });
+  const setup = () =>
+    t.action(api.files.account, { op: "admin", token, ...credentials });
+  try {
+    vi.stubEnv("BOOTSTRAP_KEY", undefined);
+    await expect(signIn()).rejects.toThrow("Invalid credentials");
+    await expect(setup()).rejects.toThrow("Setup denied");
+    vi.stubEnv("BOOTSTRAP_KEY", token);
+    await setup();
+    await expect(
+      t.action(api.files.account, {
+        op: "admin",
+        token,
+        login: "second@example.test",
+        password,
+      }),
+    ).rejects.toThrow("Access denied");
+    vi.stubEnv("BOOTSTRAP_KEY", undefined);
+    const session = await signIn();
+    expect(session.admin).toBe(true);
+    const panel = await t.query(api.core.admin, { token: session.token });
+    expect(panel.users).toHaveLength(1);
+    await t.mutation(api.core.logout, { token: session.token });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 30000);
 test("pricing, ordered ranges and booklet", () => {
   expect(quote({ ...initial, duplex: true, copies: 2 }, 3)).toBe(10);
   expect(selectPages("4,2-3", 4)).toEqual([4, 2, 3]);
