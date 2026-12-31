@@ -589,7 +589,7 @@ export const admin = query({
 export const manage = mutation({
   args: { token: str, op: str, id: v.optional(str), value: data },
   handler: async (c: any, { token, op, id, value }) => {
-    await who(c, token);
+    const admin = await who(c, token);
     if (op === "plans") {
       for (const k of Object.keys(plans))
         check(Number.isFinite(value[k]) && value[k] >= 0);
@@ -600,15 +600,52 @@ export const manage = mutation({
       check(c.db.normalizeId("shops", id));
       if (op === "active") await c.db.patch(id, { active: !!value });
       else {
+        const current = await c.db.get(id);
+        check(
+          current &&
+            value?.confirmed === true &&
+            current.until === value.expectedUntil,
+          "Subscription changed or already saved. Review the current expiry before continuing.",
+        );
         const p = await platform(c);
-        check(Object.keys(plans).includes(value) && value !== "days");
-        await c.db.patch(id, {
-          until: Date.now() + ttl * (value === "Trial" ? p.days : 30),
-        });
+        const extension = value.plan === "Extension";
+        check(
+          extension ||
+            (Object.hasOwn(plans, value.plan) && value.plan !== "days"),
+          "Select a plan",
+        );
+        const days = extension
+          ? value.days
+          : value.plan === "Trial"
+            ? p.days
+            : 30;
+        const amount = extension ? 0 : p[value.plan];
+        check(
+          Number.isSafeInteger(days) &&
+            days > 0 &&
+            days === value.days &&
+            amount === value.amount &&
+            (amount === 0 || value.paid === true),
+          "Review the current plan price, days and payment before saving.",
+        );
+        const until = Math.max(current.until, Date.now()) + days * ttl;
+        check(
+          Number.isSafeInteger(until) && until <= 8640000000000000,
+          "Invalid expiry",
+        );
+        await c.db.patch(id, { until });
         await c.db.insert("subscriptions", {
           shop: id,
-          data: { plan: value, amount: p[value] },
+          data: {
+            plan: value.plan,
+            amount,
+            days,
+            previousUntil: current.until,
+            until,
+            recordedBy: admin._id,
+          },
         });
+        return until;
       }
     } else if (op === "disable") {
       check(c.db.normalizeId("users", id) && !(await c.db.get(id)).admin);

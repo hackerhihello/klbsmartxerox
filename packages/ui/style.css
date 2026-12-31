@@ -491,3 +491,15 @@ a:hover {
   flex-wrap: nowrap;
   align-items: flex-start;
 }
+
+.subscription-edit {
+  background: var(--base);
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.subscription-edit .line,
+.plan-report .line {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}

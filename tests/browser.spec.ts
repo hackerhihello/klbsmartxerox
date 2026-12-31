@@ -7,7 +7,10 @@ import { extname } from "node:path";
 
 const server = createServer(async (req, res) => {
   const path =
-    req.url === "/?app=owner" || req.url === "/sample-shop" || req.url === "/"
+    req.url === "/?app=admin" ||
+    req.url === "/?app=owner" ||
+    req.url === "/sample-shop" ||
+    req.url === "/"
       ? "/index.html"
       : req.url || "";
   const types = {
@@ -297,4 +300,106 @@ test("shop settings flag invalid UPI locally without losing changes", async ({
   await upi.fill("");
   await expect(save).toBeEnabled();
   await expect(page.getByLabel("Address")).toHaveValue("Main Road");
+});
+
+test("admin can review and cancel without a popup, download or sale", async ({
+  page,
+}) => {
+  const calls: any[] = [];
+  await page.addInitScript(() => (sessionStorage.admin = "test"));
+  page.on("dialog", (d) => {
+    calls.push("popup");
+    void d.dismiss();
+  });
+  page.on("download", () => calls.push("download"));
+  await page.routeWebSocket(/.*/, (ws) =>
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw));
+      if (m.type === "Mutation") calls.push(m);
+      if (m.type !== "ModifyQuerySet") return;
+      const version = { ts: "AAAAAAAAAAA=", identity: 0 };
+      ws.send(
+        JSON.stringify({
+          type: "Transition",
+          startVersion: { ...version, querySet: m.baseVersion },
+          endVersion: { ...version, querySet: m.newVersion },
+          modifications: m.modifications.map((q) => ({
+            type: "QueryUpdated",
+            queryId: q.queryId,
+            logLines: [],
+            value: {
+              plans: {
+                Trial: 0,
+                days: 14,
+                Premium: 999,
+                Basic: 299,
+                Professional: 599,
+              },
+              shops: [
+                {
+                  _id: "one",
+                  slug: "sample",
+                  name: "Sample",
+                  active: true,
+                  until: Date.now() + 86400000,
+                  _creationTime: Date.now(),
+                },
+              ],
+              users: [],
+              support: [],
+              subs: [
+                {
+                  _id: "entry",
+                  shop: "one",
+                  _creationTime: Date.now(),
+                  data: { plan: "Premium", amount: 999, voided: true },
+                },
+              ],
+              bytes: 0,
+              shop: {
+                name: "Sample",
+                profile: { upi: "", wait: 10, address: "", logo: "" },
+                open: true,
+                active: true,
+                rates: defaults,
+                slug: "sample",
+              },
+              role: "Owner",
+              orders: [],
+              stations: [],
+              printers: [],
+              members: [],
+            },
+          })),
+        }),
+      );
+    }),
+  );
+
+  await page.goto("/?app=admin");
+  await page
+    .getByRole("button", { name: "Manage plan" })
+    .click({ timeout: 10000 });
+  await expect(page.getByText("Plan sales")).toContainText("0");
+  const selector = page.getByLabel("Plan or extension");
+  await selector.selectOption("Premium");
+  await page.getByText("Review changes", { exact: true }).click();
+  const save = page.getByText("Confirm & record sale");
+  await expect(save).toBeDisabled();
+  await page.getByRole("checkbox").check();
+  await expect(save).toBeEnabled();
+  await page.getByText("Cancel", { exact: true }).click();
+  await page.getByRole("button", { name: "Manage plan" }).click();
+  await selector.selectOption("Extension");
+  await page.getByLabel("Days to add").fill("12");
+  await page.getByText("Review changes", { exact: true }).click();
+  await expect(page.getByText("Confirm extension")).toBeEnabled();
+  expect(calls).toEqual([]);
+  await page.getByText("Confirm extension").click();
+  await expect.poll(() => calls.length).toBe(1);
+  expect(calls[0].args[0].value).toMatchObject({
+    days: 12,
+    amount: 0,
+    confirmed: true,
+  });
 });

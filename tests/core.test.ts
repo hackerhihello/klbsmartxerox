@@ -355,3 +355,62 @@ test("shop settings distinguish a bad payment ID from missing access", async () 
     address: "Test address",
   });
 }, 30000);
+
+test("reviewed plan changes preserve days and reject duplicate or unpaid submissions", async () => {
+  const { t, core, token } = await orderFixture();
+  const shop = (await t.query(core.dashboard, { token })).shop;
+  const key = crypto.randomUUID();
+  await t.run(async (c) => {
+    const user = await c.db.insert("users", {
+      admin: true,
+      disabled: false,
+      login: "admin-test",
+      hash: "stub",
+      seen: 0,
+    });
+    await c.db.insert("sessions", {
+      user,
+      key,
+      expires: Date.now() + 86400000,
+    });
+  });
+  const renew = (value: any, session = key) =>
+    t.mutation(core.manage, {
+      token: session,
+      op: "plan",
+      id: shop._id,
+      value,
+    });
+  const value = {
+    plan: "Premium",
+    amount: 999,
+    days: 30,
+    confirmed: true,
+    expectedUntil: shop.until,
+    paid: true,
+  };
+  await expect(renew(value, token)).rejects.toThrow();
+  await expect(renew("Premium")).rejects.toThrow();
+  await expect(renew({ ...value, paid: false })).rejects.toThrow();
+  await expect(renew({ ...value, amount: 1 })).rejects.toThrow();
+  const until = await renew(value);
+  expect(until).toBe(shop.until + 30 * 86400000);
+  await expect(renew(value)).rejects.toThrow();
+  const extra = {
+    plan: "Extension",
+    days: 7,
+    amount: 0,
+    expectedUntil: until,
+    confirmed: true,
+  };
+  await expect(renew({ ...extra, days: -1 })).rejects.toThrow();
+  expect(await renew(extra)).toBe(until + 7 * 86400000);
+  await t.run((c) => c.db.patch(shop._id, { until: 1 }));
+  const now = Date.now();
+  expect(await renew({ ...extra, expectedUntil: 1 })).toBeGreaterThanOrEqual(
+    now + 7 * 86400000,
+  );
+  expect(
+    (await t.query(core.admin, { token: key })).subs.map((s) => s.data.amount),
+  ).toEqual([0, 0, 999]);
+}, 30000);
