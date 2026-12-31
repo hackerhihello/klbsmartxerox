@@ -16,7 +16,7 @@ fs.writeFileSync(
   "desktop-build/package.json",
   JSON.stringify({
     name: "klb-smart-xerox",
-    version: "1.0.1",
+    version: "1.0.2",
     main: "main.cjs",
     description: "Windows print station",
     author: "KLB",

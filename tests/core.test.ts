@@ -12,7 +12,7 @@ test("pricing, ordered ranges and booklet", () => {
   expect(() => selectPages("0", 5)).toThrow();
   expect(impose([1, 2, 3, 4], true)).toEqual([4, 1, 2, 3]);
 });
-test("private order from guest to atomic claim, manual completion and deletion", async () => {
+async function orderFixture() {
   const t = convexTest(schema, {
     ...modules,
     "../convex/_generated/api.ts": async () => ({}),
@@ -45,12 +45,6 @@ test("private order from guest to atomic claim, manual completion and deletion",
   };
   const token = await owner(slug),
     other = await owner("other");
-  await t.mutation(core.pair, { token, key, name: "Test station" });
-  await t.mutation(core.heartbeat, {
-    key,
-    printers: [{ name: "Lab" }],
-    routes: { mono: "Lab" },
-  });
   const jpeg = await sharp({
     create: { width: 210, height: 297, channels: 3, background: "white" },
   })
@@ -64,6 +58,16 @@ test("private order from guest to atomic claim, manual completion and deletion",
     name: "",
     method: "UPI",
   };
+  return { t, core, files, token, other, key, request };
+}
+test("private order from guest to atomic claim, manual completion and deletion", async () => {
+  const { t, core, files, token, other, key, request } = await orderFixture();
+  await t.mutation(core.pair, { token, key, name: "Test station" });
+  await t.mutation(core.heartbeat, {
+    key,
+    printers: [{ name: "Lab" }],
+    routes: { mono: "Lab" },
+  });
   await expect(
     t.action(files.submit, { ...request, price: 1 }),
   ).rejects.toThrow();
@@ -246,4 +250,70 @@ test("daily cleanup removes only expired orders and their dependent data", async
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("held orders without a station require explicit manual approval and completion", async () => {
+  const { t, core, files, token, other, request } = await orderFixture();
+  const guest = await t.action(files.submit, request);
+  const order = (await t.query(core.dashboard, { token })).orders[0]._id;
+  const status = async () => (await t.query(core.track, { key: guest })).status;
+  const command = (op: string, revision = 0) =>
+    t.mutation(core.command, { token, order, op, revision });
+  await command("Held");
+  await expect(command("Approve")).rejects.toThrow("Pair a Windows");
+  expect(await status()).toBe("Held");
+  await expect(
+    t.mutation(core.command, {
+      token: other,
+      order,
+      op: "Manual",
+      revision: 0,
+    }),
+  ).rejects.toThrow();
+  await command("Manual");
+  expect(await status()).toBe("Uncertain");
+  await expect(command("Manual")).rejects.toThrow();
+  await expect(command("ManualRetry")).rejects.toThrow("Order changed");
+  await command("ManualRetry", 1);
+  await expect(command("ManualRetry", 1)).rejects.toThrow();
+  expect(await t.run((c) => c.db.query("printJobs").collect())).toHaveLength(0);
+  await command("Completed");
+  expect(await status()).toBe("Completed");
+  await expect(t.action(files.download, { token, order })).rejects.toThrow();
+  await new Promise((r) => setTimeout(r, 150));
+}, 30000);
+
+test("routing excludes virtual, stale, offline and incompatible printers", async () => {
+  const { routing } = await import("../packages/shared/printers");
+  const station = {
+    enabled: true,
+    seen: 100000,
+    _id: "one",
+    routes: { mono: "Lab" },
+  };
+  const printer = {
+    name: "Lab",
+    _id: "lab",
+    station: "one",
+    data: { color: false, duplex: false },
+  };
+  const route = (p = {}, s = {}, settings = {}, selected = "") =>
+    routing(
+      [{ ...station, ...s }],
+      [{ ...printer, ...p }],
+      settings,
+      selected,
+      100001,
+    ).target;
+  expect(route()).toEqual(printer);
+  expect(
+    route({ name: "Microsoft Print to PDF" }, {}, {}, "lab"),
+  ).toBeUndefined();
+  expect(route({ data: { error: "Offline" } })).toBeUndefined();
+  expect(route({}, { seen: 0 })).toBeUndefined();
+  expect(route({}, { enabled: false })).toBeUndefined();
+  expect(route({}, {}, { duplex: true })).toBeUndefined();
+  expect(route({}, {}, { color: true }, "lab")).toBeUndefined();
+  expect(route({}, { routes: {} })).toBeUndefined();
+  expect(route({}, { routes: {} }, {}, "lab")).toEqual(printer);
 });

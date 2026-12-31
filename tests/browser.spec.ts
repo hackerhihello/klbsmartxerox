@@ -91,3 +91,45 @@ test("Hindi and Kannada service controls", async ({ page }) => {
   await page.getByLabel("Language").selectOption("kn");
   await expect(page.getByText("ಗುರುತಿನ ಚೀಟಿ", { exact: true })).toBeVisible();
 });
+
+test("manual print prepares two pages, requires approval, then clears the frame", async ({
+  page,
+}) => {
+  const { createServer } = await import("vite");
+  const vite = await createServer({
+    configFile: false,
+    server: { host: "127.0.0.1", port: 0 },
+    logLevel: "error",
+  });
+  try {
+    await vite.listen();
+    const pdf = await PDFDocument.create();
+    pdf.addPage([144, 216]).drawText("First");
+    pdf.addPage([144, 216]).drawText("Second");
+    const bytes = Array.from(await pdf.save());
+    await page.goto(vite.resolvedUrls!.local[0] + "@vite/client");
+    const events = await page.evaluate(async (bytes) => {
+      const path = "/apps/owner-dashboard/manual.ts";
+      const { manualPrint } = await import(path);
+      const result: string[] = [];
+      const approve = async (ok: boolean) => {
+        const frame = document.querySelector("iframe")!.contentWindow!;
+        frame.print = () => {
+          result.push("print " + frame.document.images.length);
+          frame.dispatchEvent(new Event("afterprint"));
+        };
+        if (!ok) throw Error("denied");
+        result.push("approved");
+      };
+      await manualPrint(new Uint8Array(bytes).buffer, () =>
+        approve(false),
+      ).catch((e) => result.push(e.message));
+      await manualPrint(new Uint8Array(bytes).buffer, () => approve(true));
+      result.push("frames " + document.querySelectorAll("iframe").length);
+      return result;
+    }, bytes);
+    expect(events).toEqual(["denied", "approved", "print 2", "frames 0"]);
+  } finally {
+    await vite.close();
+  }
+});

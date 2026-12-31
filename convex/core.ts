@@ -1,3 +1,4 @@
+import { routing } from "../packages/shared/printers";
 import { slugFromName } from "../packages/shared/shop-url";
 import {
   queryGeneric as query,
@@ -401,7 +402,12 @@ export const edit = mutation({
       o.pages,
       (await one(c, "servicePricing", "shop", shop)).data,
     );
-    await c.db.patch(order, { settings, price, status: "Held" });
+    await c.db.patch(order, {
+      settings,
+      price,
+      status: "Held",
+      printRevision: (o.printRevision ?? 0) + 1,
+    });
     await c.db.insert("auditLogs", {
       order,
       shop,
@@ -414,9 +420,10 @@ export const command = mutation({
     token: str,
     order: oid,
     op: str,
+    revision: v.optional(v.number()),
     printer: v.optional(v.id("printers")),
   },
-  handler: async (c: any, { token, order, op, printer }) => {
+  handler: async (c: any, { token, order, op, printer, revision }) => {
     const { shop, user } = await who(c, token, team),
       o = await c.db.get(order);
     check(o?.shop === shop);
@@ -431,44 +438,55 @@ export const command = mutation({
         amount: o.price,
         method: o.method,
       });
-    } else if (op === "Approve" || op === "Reprint") {
+    } else if (["Approve", "Reprint", "Manual", "ManualRetry"].includes(op)) {
       check(
         !o.deleted &&
           o.expires > Date.now() &&
           live(await c.db.get(shop)) &&
-          (op === "Approve"
+          (op === "Approve" || op === "Manual"
             ? ready
             : ["Uncertain", "Failed", "Sent"].includes(o.status)),
         "Order cannot be printed",
       );
-      const route =
-        o.settings.kind === "Photo"
-          ? "photo"
-          : o.settings.color
-            ? "colour"
-            : "mono";
-      const stations = await idx(c, "printStations", "shop", shop).collect();
-      const ps = await idx(c, "printers", "shop", shop).collect();
-      const p = ps.find((p) =>
-        stations.some(
-          (s) =>
-            s.enabled &&
-            s.seen > Date.now() - 60000 &&
-            s._id === p.station &&
-            !p.data.error &&
-            (printer ? printer === p._id : s.routes[route] === p.name),
-        ),
-      );
-      check(p, "Select an available printer or connect a station");
-      const job = await c.db.insert("printJobs", {
-        shop,
-        order,
-        printer: p.name,
-        station: p.station,
-        status: "Approved",
-        updated: Date.now(),
-      });
-      await c.db.patch(order, { job, status: "Approved", printer: p.name });
+      const printRevision = (o.printRevision ?? 0) + 1;
+      if (revision !== undefined || op.startsWith("Manual"))
+        check(
+          revision === printRevision - 1,
+          "Order changed. Review it again before printing.",
+        );
+      if (op.startsWith("Manual")) {
+        await c.db.patch(order, {
+          printRevision,
+          job: undefined,
+          status: "Uncertain",
+          printer: "Manual print",
+        });
+      } else {
+        const stations = await idx(c, "printStations", "shop", shop).collect();
+        const ps = await idx(c, "printers", "shop", shop).collect();
+        const { target: p, reason } = routing(
+          stations,
+          ps,
+          o.settings,
+          printer,
+          Date.now(),
+        );
+        check(p, reason);
+        const job = await c.db.insert("printJobs", {
+          shop,
+          order,
+          printer: p.name,
+          station: p.station,
+          status: "Approved",
+          updated: Date.now(),
+        });
+        await c.db.patch(order, {
+          printRevision,
+          job,
+          status: "Approved",
+          printer: p.name,
+        });
+      }
     } else {
       check(
         (ready && ["Held", "Rejected", "Cancelled"].includes(op)) ||

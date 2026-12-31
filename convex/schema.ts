@@ -50,6 +50,7 @@ export default defineSchema({
     expires: num,
     deleted: v.boolean(),
     printer: str,
+    printRevision: v.optional(num),
     job: v.optional(v.id("printJobs")),
   })
     .index("shop", ["shop"])

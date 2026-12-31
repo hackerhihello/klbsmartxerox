@@ -1,3 +1,5 @@
+import { physical, routing } from "../../packages/shared/printers";
+import { manualPrint } from "./manual";
 import { t, t as translate } from "../../packages/ui/locale";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useAction } from "convex/react";
@@ -55,7 +57,9 @@ function Board() {
   const online = (p) =>
     stations.some(
       (s) => s.enabled && s._id === p.station && s.seen > now - 60000,
-    ) && !p.data.error;
+    ) &&
+    physical(p.name) &&
+    !p.data.error;
   const stats = {
     Today: today.length,
     Pending: orders.filter((o) => o.status === "Pending").length,
@@ -153,7 +157,14 @@ function Board() {
           {orders
             .filter((o) => filter === "All" || o.status === filter)
             .map((o) => (
-              <Order key={o._id} o={o} printers={printers.filter(online)} />
+              <Order
+                key={o._id}
+                o={o}
+                printers={printers}
+                stations={stations}
+                now={now}
+                setup={() => T("Printers")}
+              />
             ))}
         </>
       )}
@@ -237,7 +248,7 @@ function Layout({ o, clear }) {
     </details>
   );
 }
-function Order({ o, printers }) {
+function Order({ o, printers, stations, now, setup }) {
   const command = useMutation(api.core.command),
     get = useAction(api.files.download),
     [device, D] = useState(""),
@@ -246,10 +257,56 @@ function Order({ o, printers }) {
   const s = o.settings,
     ready = ["Pending", "Held"].includes(o.status),
     sent = ["Sent", "Failed", "Uncertain"].includes(o.status);
+  const { choices, fallback, reason } = routing(
+    stations,
+    printers,
+    s,
+    device,
+    now,
+  );
+  const printable = (ready || sent) && !o.deleted && o.expires > now;
+  async function manual() {
+    if (
+      !confirm(
+        (sent
+          ? "Check the queue and paper first. Another copy may print. "
+          : "") +
+          "Approve manual printing? In the print dialog select a physical printer, " +
+          s.paper +
+          ", " +
+          s.copies +
+          " copies, " +
+          (s.color ? "colour" : "black and white") +
+          ", " +
+          (s.duplex ? "double-sided" : "single-sided") +
+          ".",
+      )
+    )
+      return;
+    B(true);
+    try {
+      const order = o._id;
+      await manualPrint(await get({ token, order }), () =>
+        command({
+          token,
+          order,
+          op: ready ? "Manual" : "ManualRetry",
+          revision: o.printRevision ?? 0,
+        }),
+      );
+    } catch (e) {
+      error(e);
+    } finally {
+      B(false);
+    }
+  }
   function act(op, label = op, primary = false) {
     return (
       <button
-        disabled={busy}
+        disabled={
+          busy ||
+          (["Approve", "Reprint"].includes(op) && (!printable || !!reason))
+        }
         className={primary ? "primary" : ""}
         onClick={async () => {
           if (
@@ -273,6 +330,9 @@ function Order({ o, printers }) {
               token,
               order: o._id,
               op,
+              ...(["Approve", "Reprint"].includes(op)
+                ? { revision: o.printRevision ?? 0 }
+                : {}),
               ...(device ? { printer: device } : {}),
             });
           } catch (e) {
@@ -308,6 +368,20 @@ function Order({ o, printers }) {
         <Layout o={o} clear={() => I(undefined)} />
       )}
       {images && !o.deleted && <Preview images={images} />}
+      {printable && reason && (
+        <div className="row" role="status">
+          {reason} <button onClick={setup}>Printer setup</button>
+        </div>
+      )}
+      {sent && o.printer === "Manual print" && (
+        <p>
+          Check the paper output before confirming completion. If you cancelled
+          the dialog, check the queue before trying again.
+        </p>
+      )}
+      {(ready || sent) && !o.deleted && !printable && (
+        <p>Print file expired. Ask the customer to upload it again.</p>
+      )}
       <div className="row">
         {!o.deleted && (
           <button
@@ -343,15 +417,31 @@ function Order({ o, printers }) {
             {images ? "Hide" : t("Preview")}
           </button>
         )}
-        {(ready || sent) && !o.deleted && (
-          <select value={device} onChange={(e) => D(e.target.value)}>
-            <option value="">Default printer</option>
-            {printers.map((p) => (
+        {printable && choices.length > 0 && (
+          <select
+            aria-label="Printer"
+            value={device}
+            onChange={(e) => D(e.target.value)}
+          >
+            <option value="">
+              {fallback ? "Default: " + fallback.name : "Select printer"}
+            </option>
+            {device && !choices.some((p) => p._id === device) && (
+              <option disabled value={device}>
+                Unavailable
+              </option>
+            )}
+            {choices.map((p) => (
               <option key={p._id} value={p._id}>
                 {p.name}
               </option>
             ))}
           </select>
+        )}
+        {printable && !desktop && (
+          <button disabled={busy} onClick={manual}>
+            {ready ? "Print manually…" : "Retry manually…"}
+          </button>
         )}
         {ready && (
           <>
@@ -380,13 +470,22 @@ function Devices({ stations, printers, online }) {
   const [local, L] = useState<any>(),
     settings = useMutation(api.core.settings);
   useEffect(() => {
-    desktop?.devices().then(L).catch(error);
+    desktop
+      ?.devices()
+      .then((d) =>
+        L({ ...d, printers: d.printers.filter((p) => physical(p.name)) }),
+      )
+      .catch(error);
   }, []);
   return (
     <section className="panel stack">
       <h2>Print stations</h2>
-      {!stations.length && (
-        <p>Sign in through the Windows app and pair a computer.</p>
+      {!stations.some((s) => s.enabled) && (
+        <p>
+          Install your physical printer in Windows. Open KLB Smart Xerox on that
+          PC, sign in, go to Printers, select the defaults and click Pair this
+          computer. Keep the app running.
+        </p>
       )}
       {stations.map((s) => (
         <div key={s._id}>
@@ -417,6 +516,12 @@ function Devices({ stations, printers, online }) {
       {local && (
         <>
           <h2>Windows routing</h2>
+          {!local.printers.length && (
+            <p>
+              No physical printer detected. Add one in Windows Settings, then
+              reopen Printers.
+            </p>
+          )}
           {["mono", "colour", "photo"].map((k) => (
             <Field
               key={k}
@@ -438,6 +543,7 @@ function Devices({ stations, printers, online }) {
           </label>
           <button
             className="primary"
+            disabled={!local.printers.length}
             onClick={() =>
               desktop
                 .pair({
