@@ -102,7 +102,7 @@ test("Hindi and Kannada service controls", async ({ page }) => {
   await expect(page.getByText("ಗುರುತಿನ ಚೀಟಿ", { exact: true })).toBeVisible();
 });
 
-test("manual print prepares two pages, requires approval, then clears the frame", async ({
+test("device print isolates both pages and only prints after approval", async ({
   page,
 }) => {
   const { createServer } = await import("vite");
@@ -118,27 +118,51 @@ test("manual print prepares two pages, requires approval, then clears the frame"
     pdf.addPage([144, 216]).drawText("Second");
     const bytes = Array.from(await pdf.save());
     await page.goto(vite.resolvedUrls!.local[0] + "@vite/client");
+    await page.setContent('<div id="root">Private dashboard</div>');
+    const files = await (
+      await import("node:fs/promises")
+    ).readdir("release/customer/assets");
+    await page.addStyleTag({
+      path: "release/customer/assets/" + files.find((f) => f.endsWith(".css")),
+    });
     const events = await page.evaluate(async (bytes) => {
       const path = "/apps/owner-dashboard/manual.ts";
       const { manualPrint } = await import(path);
       const result: string[] = [];
-      const approve = async (ok: boolean) => {
-        const frame = document.querySelector("iframe")!.contentWindow!;
-        frame.print = () => {
-          result.push("print " + frame.document.images.length);
-          frame.dispatchEvent(new Event("afterprint"));
-        };
-        if (!ok) throw Error("denied");
-        result.push("approved");
-      };
-      await manualPrint(new Uint8Array(bytes).buffer, () =>
-        approve(false),
-      ).catch((e) => result.push(e.message));
-      await manualPrint(new Uint8Array(bytes).buffer, () => approve(true));
-      result.push("frames " + document.querySelectorAll("iframe").length);
+      window.print = () =>
+        result.push(
+          "print " + document.querySelectorAll(".print-pages img").length,
+        );
+      const run = (ok: boolean) =>
+        manualPrint(
+          new Uint8Array(bytes).buffer,
+          async () => {
+            if (!ok) throw Error("denied");
+            result.push("approved");
+          },
+          {
+            id: "test",
+            expires: Date.now() + 60000,
+            settings: { paper: "A4", copies: 1 },
+          },
+        );
+      await run(false).catch((e) => result.push(e.message));
+      await run(true);
       return result;
     }, bytes);
-    expect(events).toEqual(["denied", "approved", "print 2", "frames 0"]);
+    expect(events).toEqual(["denied", "approved", "print 2"]);
+    await expect(page.getByText("Private dashboard")).toBeHidden();
+    await page.emulateMedia({ media: "print" });
+    await expect(page.locator(".print-tools")).toBeHidden();
+    const output = await page.pdf({
+      preferCSSPageSize: true,
+      path: "test-results/phone-print.pdf",
+    });
+    expect((await PDFDocument.load(output)).getPageCount()).toBe(2);
+    await page.emulateMedia({ media: "screen" });
+    await page.getByText("Back to orders").click();
+    await expect(page.locator("#device-print")).toHaveCount(0);
+    await expect(page.getByText("Private dashboard")).toBeVisible();
   } finally {
     await vite.close();
   }
@@ -248,42 +272,7 @@ test("QR shop accepts a file in one submit and downloads its receipt", async ({
 test("shop settings flag invalid UPI locally without losing changes", async ({
   page,
 }) => {
-  await page.addInitScript(() => (sessionStorage.owner = "mock-session"));
-  await page.routeWebSocket(/.*/, (ws) =>
-    ws.onMessage((raw) => {
-      const m = JSON.parse(String(raw));
-      if (m.type !== "ModifyQuerySet") return;
-      const version = { ts: "AAAAAAAAAAA=", identity: 0 };
-      ws.send(
-        JSON.stringify({
-          type: "Transition",
-          startVersion: { ...version, querySet: m.baseVersion },
-          endVersion: { ...version, querySet: m.newVersion },
-          modifications: m.modifications.map((q) => ({
-            type: "QueryUpdated",
-            queryId: q.queryId,
-            logLines: [],
-            value: {
-              shop: {
-                name: "Sample",
-                profile: { upi: "", wait: 10, address: "", logo: "" },
-                open: true,
-                active: true,
-                rates: defaults,
-                slug: "sample",
-              },
-              role: "Owner",
-              orders: [],
-              stations: [],
-              printers: [],
-              members: [],
-            },
-          })),
-        }),
-      );
-    }),
-  );
-  await page.goto("/?app=owner");
+  await mockOwner(page);
   await page
     .getByRole("button", { name: "Settings" })
     .click({ timeout: 10000 });
@@ -402,4 +391,64 @@ test("admin can review and cancel without a popup, download or sale", async ({
     amount: 0,
     confirmed: true,
   });
+});
+
+async function mockOwner(page: import("@playwright/test").Page) {
+  await page.addInitScript(() => (sessionStorage.owner = "mock-session"));
+  await page.routeWebSocket(/.*/, (ws) =>
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw));
+      if (m.type !== "ModifyQuerySet") return;
+      const version = { ts: "AAAAAAAAAAA=", identity: 0 };
+      ws.send(
+        JSON.stringify({
+          type: "Transition",
+          startVersion: { ...version, querySet: m.baseVersion },
+          endVersion: { ...version, querySet: m.newVersion },
+          modifications: m.modifications.map((q) => ({
+            type: "QueryUpdated",
+            queryId: q.queryId,
+            logLines: [],
+            value: {
+              shop: {
+                name: "Sample",
+                profile: { upi: "", wait: 10, address: "", logo: "" },
+                open: true,
+                active: true,
+                rates: defaults,
+                slug: "sample",
+              },
+              role: "Owner",
+              orders: [],
+              stations: [],
+              printers: [],
+              members: [],
+            },
+          })),
+        }),
+      );
+    }),
+  );
+  await page.goto("/?app=owner");
+}
+
+test("phone Wi-Fi setup offers a test page without Windows or an order", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    window.print = () => {
+      document.body.dataset.printed = "yes";
+    };
+  });
+  await mockOwner(page);
+  await page
+    .getByRole("button", { name: "Printers", exact: true })
+    .click({ timeout: 10000 });
+  await page.getByText("Choose printer & test").click();
+  await expect(page.locator("body")).toHaveAttribute("data-printed", "yes");
+  await expect(page.getByText("Wi-Fi printer test")).toBeVisible();
+  await page.screenshot({ path: "test-results/phone-test.png" });
+  await page.getByText("Back to printers").click();
+  await expect(page.getByText("Choose printer & test")).toBeVisible();
 });

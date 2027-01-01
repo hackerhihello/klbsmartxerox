@@ -4,7 +4,12 @@ import {
   logoHint,
 } from "../../packages/shared/shop-profile";
 import { physical, routing } from "../../packages/shared/printers";
-import { manualPrint } from "./manual";
+import {
+  manualPrint,
+  testPrinter,
+  checkPrintAccess,
+  closePrint,
+} from "./manual";
 import { t, t as translate } from "../../packages/ui/locale";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useAction } from "convex/react";
@@ -39,6 +44,10 @@ function Board() {
     const t = setInterval(() => tick(Date.now()), 15000);
     return () => clearInterval(t);
   }, []);
+  useEffect(() => () => closePrint(), []);
+  useEffect(() => {
+    if (data) checkPrintAccess(data.orders, now);
+  }, [data, now]);
   const newest = data?.orders[0]?._id;
   useEffect(() => {
     if (newest && last.current && newest !== last.current && audio.current) {
@@ -79,7 +88,7 @@ function Board() {
         !o.paid && !["Cancelled", "Rejected"].includes(o.status) ? o.price : 0,
       ),
     ),
-    "Printers online": printers.filter(online).length,
+    "Windows printers online": printers.filter(online).length,
   };
   return (
     <div className="stack">
@@ -273,32 +282,23 @@ function Order({ o, shopName, printers, stations, now, setup }) {
   const printable = (ready || sent) && !o.deleted && o.expires > now;
   async function manual() {
     if (
-      !confirm(
-        (sent
-          ? "Check the queue and paper first. Another copy may print. "
-          : "") +
-          "Approve manual printing? In the print dialog select a physical printer, " +
-          s.paper +
-          ", " +
-          s.copies +
-          " copies, " +
-          (s.color ? "colour" : "black and white") +
-          ", " +
-          (s.duplex ? "double-sided" : "single-sided") +
-          ".",
-      )
+      sent &&
+      !confirm("Check the paper and queue. Another copy may print. Continue?")
     )
       return;
     B(true);
     try {
       const order = o._id;
-      await manualPrint(await get({ token, order }), () =>
-        command({
-          token,
-          order,
-          op: ready ? "Manual" : "ManualRetry",
-          revision: o.printRevision ?? 0,
-        }),
+      await manualPrint(
+        await get({ token, order }),
+        () =>
+          command({
+            token,
+            order,
+            op: ready ? "Manual" : "ManualRetry",
+            revision: o.printRevision ?? 0,
+          }),
+        { id: order, expires: o.expires, settings: s },
       );
     } catch (e) {
       error(e);
@@ -383,7 +383,10 @@ function Order({ o, shopName, printers, stations, now, setup }) {
       {images && !o.deleted && <Preview images={images} />}
       {printable && reason && (
         <div className="row" role="status">
-          {reason} <button onClick={setup}>Printer setup</button>
+          {desktop || stations.length
+            ? reason
+            : "Choose your Wi-Fi printer in the device print dialog."}{" "}
+          <button onClick={setup}>Printer setup</button>
         </div>
       )}
       {sent && o.printer === "Manual print" && (
@@ -452,20 +455,25 @@ function Order({ o, shopName, printers, stations, now, setup }) {
           </select>
         )}
         {printable && !desktop && (
-          <button disabled={busy} onClick={manual}>
-            {ready ? "Print manually…" : "Retry manually…"}
+          <button
+            className={reason ? "primary" : ""}
+            disabled={busy}
+            onClick={manual}
+          >
+            <Printer />
+            {ready ? "Print from this device" : "Retry from this device"}
           </button>
         )}
         {ready && (
           <>
-            {act("Approve", "Approve & print", true)}
+            {(desktop || !reason) && act("Approve", "Approve & print", true)}
             {o.status !== "Held" && act("Held", "Hold")}
             {act("Rejected", "Reject")}
           </>
         )}
         {sent && (
           <>
-            {!o.deleted && act("Reprint")}
+            {!o.deleted && (desktop || !reason) && act("Reprint")}
             {act("Completed", "Confirm completion")}
           </>
         )}
@@ -492,7 +500,29 @@ function Devices({ stations, printers, online }) {
   }, []);
   return (
     <section className="panel stack">
-      <h2>Print stations</h2>
+      {!desktop && (
+        <div className="stack device-setup">
+          <h2>Wi-Fi printing from this device</h2>
+          <p>
+            Connect your phone and printer to the same Wi-Fi network. On
+            Android, search Settings for Printing and enable the print service
+            for your printer.
+          </p>
+          <p>
+            Tap below, then select your printer at the top of the Android print
+            screen. If you see Save as PDF, tap it to change printers.
+          </p>
+          <button className="primary" onClick={testPrinter}>
+            <Printer />
+            Choose printer &amp; test
+          </button>
+          <small>
+            Android manages this printer. It will not appear in the Windows
+            printer count. For an order, tap Print from this device.
+          </small>
+        </div>
+      )}
+      <h2>Windows print stations</h2>
       {!stations.some((s) => s.enabled) && (
         <p>
           Install your physical printer in Windows. Open KLB Smart Xerox on that
