@@ -735,3 +735,33 @@ for (const limit of [3, 100])
       price: 2,
     });
   });
+
+test("sent manual orders keep reprint without the printer details or reminder", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await mockOwner(page, {
+    orders: [
+      {
+        _id: "sent",
+        number: "B23CD4",
+        _creationTime: Date.now(),
+        expires: Date.now() + 86400000,
+        status: "Sent",
+        printer: "Manual print",
+        method: "Cash",
+        settings: { kind: "Document", paper: "A4", copies: 1 },
+        pages: 1,
+        price: 2,
+      },
+    ],
+  });
+  const card = page.locator(".order-card");
+  await expect(
+    card.getByRole("button", { name: "Reprint", exact: true }),
+  ).toBeEnabled();
+  await expect(card).not.toContainText(
+    /Manual print|Check the paper output|Portrait|Document ·/,
+  );
+  await expect(card.getByRole("button", { name: "Preview" })).toBeVisible();
+});

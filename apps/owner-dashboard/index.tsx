@@ -516,19 +516,6 @@ function Order({ o, shopName, printers, stations, now, setup }) {
               : "due"}
         </strong>
       </div>
-      <div className="order-details">
-        {s.kind} · {o.pages} {o.pages === 1 ? "side" : "sides"} × {s.copies} ·{" "}
-        {s.paper} · {s.color ? "Colour" : "B&W"} ·{" "}
-        {s.duplex ? "Duplex" : "Single"} ·{" "}
-        {s.landscape ? "Landscape" : "Portrait"} ·{" "}
-        {new Date(o._creationTime).toLocaleString("en-IN", {
-          day: "numeric",
-          month: "short",
-          hour: "numeric",
-          minute: "2-digit",
-        })}
-        {o.printer && <div>{o.printer}</div>}
-      </div>
       {o.note && (
         <div className="customer-note whitespace-pre-wrap [overflow-wrap:anywhere]">
           <strong>{tr("Customer note", "ಗ್ರಾಹಕರ ಸೂಚನೆ", "ग्राहक का नोट")}</strong>
@@ -548,12 +535,6 @@ function Order({ o, shopName, printers, stations, now, setup }) {
           {reason}
           <button onClick={setup}>Printer setup</button>
         </div>
-      )}
-      {sent && o.printer === "Manual print" && (
-        <p>
-          Check the paper output before confirming completion. If you cancelled
-          the dialog, check the queue before trying again.
-        </p>
       )}
       {(ready || sent) && !o.deleted && !printable && (
         <p>Print file expired. Ask the customer to upload it again.</p>

@@ -604,11 +604,6 @@ a:hover {
 .order-card {
   gap: 14px;
 }
-.order-details {
-  font-size: 14px;
-  line-height: 1.65;
-  color: var(--muted);
-}
 .customer-note {
   padding: 10px 14px;
   border-left: 3px solid var(--accent);
