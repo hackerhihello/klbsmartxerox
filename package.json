@@ -10,6 +10,8 @@
     "admin": "vite build --mode admin",
     "mobile": "vite build --mode owner && cap sync android",
     "windows": "vite build --mode owner && node build-windows.cjs",
+    "test:printers": "node --test tests/printer-agent.test.cjs",
+    "handoff": "vite build --outDir release/customer && vitest run tests/handoff.test.ts",
     "e2e": "vite build --outDir release/customer && playwright test",
     "web": "vite build --outDir release/customer && vite build --mode owner --outDir release/owner && vite build --mode admin --outDir release/admin"
   },

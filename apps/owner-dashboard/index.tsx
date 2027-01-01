@@ -91,11 +91,18 @@ function Board() {
     "Windows printers online": printers.filter(online).length,
   };
   return (
-    <div className="stack">
-      <div className="row justify-between">
+    <div className="stack owner-board">
+      <div className="row justify-between owner-heading">
         <div>
           <small>
-            {role} / {shop.active ? "Active" : "Awaiting activation"}
+            {role} ·{" "}
+            {!shop.active
+              ? "Awaiting activation"
+              : shop.until <= now
+                ? "Plan expired"
+                : shop.open
+                  ? "Open"
+                  : "Closed"}
           </small>
           <h1>{shop.name}</h1>
         </div>
@@ -114,7 +121,7 @@ function Board() {
           <Logout token={token} />
         </div>
       </div>
-      <div className="stats">
+      <div className={tab === "Reports" ? "stats" : "stats compact-stats"}>
         {Object.entries(stats).map(([k, v]) => (
           <div key={k}>
             {t(k)}
@@ -122,7 +129,7 @@ function Board() {
           </div>
         ))}
       </div>
-      <div className="row">
+      <div className="row owner-tabs">
         {[
           "Orders",
           "Reports",
@@ -131,6 +138,7 @@ function Board() {
           ...(role !== "Staff" ? ["Settings"] : []),
         ].map((t) => (
           <button
+            aria-pressed={t === tab}
             className={t === tab ? "navy" : ""}
             key={t}
             onClick={() => T(t)}
@@ -161,6 +169,10 @@ function Board() {
               onChange={F}
             />
           </div>
+          {orders.length > 0 &&
+            !orders.some((o) => filter === "All" || o.status === filter) && (
+              <p className="panel">No orders match this filter.</p>
+            )}
           {!orders.length && (
             <div className="panel">
               <h2>Ready for orders</h2>
@@ -354,24 +366,36 @@ function Order({ o, shopName, printers, stations, now, setup }) {
     );
   }
   return (
-    <section className="panel stack">
+    <section className="panel stack order-card">
       <div className="row justify-between">
         <h2>
-          #{o.number} {o.name} <small className="tag">{t(o.status)}</small>
+          #{o.number} {o.name}{" "}
+          <small className={"tag status-" + o.status}>{t(o.status)}</small>
         </h2>
         <strong>
-          {money(o.price)} · {o.method} {o.paid ? "✓ Paid" : "due"}
+          {money(o.price)} · {o.method}{" "}
+          {o.paid
+            ? "✓ Paid"
+            : ["Cancelled", "Rejected"].includes(o.status)
+              ? ""
+              : "due"}
         </strong>
       </div>
-      <div>
-        {s.kind} · {o.pages} sides × {s.copies} · {s.paper} ·{" "}
-        {s.color ? "Colour" : "B&W"} · {s.duplex ? "Duplex" : "Single"} ·{" "}
+      <div className="order-details">
+        {s.kind} · {o.pages} {o.pages === 1 ? "side" : "sides"} × {s.copies} ·{" "}
+        {s.paper} · {s.color ? "Colour" : "B&W"} ·{" "}
+        {s.duplex ? "Duplex" : "Single"} ·{" "}
         {s.landscape ? "Landscape" : "Portrait"} ·{" "}
-        {o.printer || "Automatic routing"} ·{" "}
-        {new Date(o._creationTime).toLocaleString()}
+        {new Date(o._creationTime).toLocaleString("en-IN", {
+          day: "numeric",
+          month: "short",
+          hour: "numeric",
+          minute: "2-digit",
+        })}
+        {o.printer && <div>{o.printer}</div>}
       </div>
       {o.note && (
-        <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <div className="customer-note whitespace-pre-wrap [overflow-wrap:anywhere]">
           <strong>{tr("Customer note", "ಗ್ರಾಹಕರ ಸೂಚನೆ", "ग्राहक का नोट")}</strong>
           <br />
           {o.note}
@@ -381,11 +405,9 @@ function Order({ o, shopName, printers, stations, now, setup }) {
         <Layout o={o} clear={() => I(undefined)} />
       )}
       {images && !o.deleted && <Preview images={images} />}
-      {printable && reason && (
-        <div className="row" role="status">
-          {desktop || stations.length
-            ? reason
-            : "Choose your Wi-Fi printer in the device print dialog."}{" "}
+      {printable && reason && (desktop || stations.length > 0) && (
+        <div className="row printer-hint" role="status">
+          {reason}
           <button onClick={setup}>Printer setup</button>
         </div>
       )}
@@ -398,7 +420,7 @@ function Order({ o, shopName, printers, stations, now, setup }) {
       {(ready || sent) && !o.deleted && !printable && (
         <p>Print file expired. Ask the customer to upload it again.</p>
       )}
-      <div className="row">
+      <div className="row order-actions">
         {!o.deleted && (
           <button
             disabled={busy}
@@ -465,11 +487,7 @@ function Order({ o, shopName, printers, stations, now, setup }) {
           </button>
         )}
         {ready && (
-          <>
-            {(desktop || !reason) && act("Approve", "Approve & print", true)}
-            {o.status !== "Held" && act("Held", "Hold")}
-            {act("Rejected", "Reject")}
-          </>
+          <>{(desktop || !reason) && act("Approve", "Approve & print", true)}</>
         )}
         {sent && (
           <>
@@ -477,13 +495,22 @@ function Order({ o, shopName, printers, stations, now, setup }) {
             {act("Completed", "Confirm completion")}
           </>
         )}
-        {(ready || sent || o.status === "Approved") &&
-          act("Cancelled", "Cancel")}
+
         {!o.paid &&
           !["Cancelled", "Rejected"].includes(o.status) &&
           act("Paid", "Mark paid")}
         <Receipt o={{ ...o, shop: shopName }} />
       </div>
+      {(ready || sent || o.status === "Approved") && (
+        <details className="order-more">
+          <summary>{tr("More actions", "ಇನ್ನಷ್ಟು ಆಯ್ಕೆಗಳು", "अन्य विकल्प")}</summary>
+          <div className="row">
+            {ready && o.status !== "Held" && act("Held", "Hold")}
+            {ready && act("Rejected", "Reject")}
+            {act("Cancelled", "Cancel")}
+          </div>
+        </details>
+      )}
     </section>
   );
 }

@@ -172,61 +172,7 @@ test("QR shop accepts a file in one submit and downloads its receipt", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const shop = {
-    name: "Sample Shop",
-    profile: { wait: 5, address: "Main Road", upi: "test@example" },
-    open: true,
-    rates: defaults,
-  };
-  const submissions: any[] = [];
-  await page.routeWebSocket(/.*/, (ws) => {
-    let version = { querySet: 0, ts: "AAAAAAAAAAA=", identity: 0 };
-    ws.onMessage((raw) => {
-      const m = JSON.parse(String(raw));
-      if (m.type === "ModifyQuerySet") {
-        const endVersion = { ...version, querySet: m.newVersion };
-        const modifications = m.modifications.map((q) => ({
-          type: "QueryUpdated",
-          queryId: q.queryId,
-          logLines: [],
-          value: q.udfPath.includes("track")
-            ? {
-                ...submissions[0],
-                shop: shop.name,
-                number: "TESTORDER",
-                _creationTime: Date.now(),
-                pages: 1,
-                paid: true,
-                status: "Completed",
-                deleted: true,
-              }
-            : shop,
-        }));
-        ws.send(
-          JSON.stringify({
-            type: "Transition",
-            startVersion: version,
-            endVersion,
-            modifications,
-          }),
-        );
-        version = endVersion;
-      }
-      if (m.type === "Action") {
-        submissions.push(m.args[0]);
-        ws.send(
-          JSON.stringify({
-            type: "ActionResponse",
-            requestId: m.requestId,
-            success: true,
-            result: "sample-key",
-            logLines: [],
-          }),
-        );
-      }
-    });
-  });
-  await page.goto("/sample-shop");
+  const submissions = await mockShop(page);
   await expect(page.getByText("Sample Shop", { exact: false })).toBeVisible({
     timeout: 10000,
   });
@@ -234,7 +180,7 @@ test("QR shop accepts a file in one submit and downloads its receipt", async ({
     page.getByText(/Order summary|Preview sheets|Printed sides/),
   ).toHaveCount(0);
   const submit = page.getByRole("button", { name: "Submit order" });
-  await expect(submit).toBeDisabled();
+  await expect(submit).toHaveCount(0);
   const doc = await PDFDocument.create();
   doc.addPage().drawText("Test");
   await page
@@ -265,7 +211,7 @@ test("QR shop accepts a file in one submit and downloads its receipt", async ({
   const receipt = await PDFDocument.load(
     await readFile("test-results/shop-receipt.pdf"),
   );
-  expect(receipt.getAuthor()).toBe(shop.name);
+  expect(receipt.getAuthor()).toBe("Sample Shop");
   expect(receipt.getPageCount()).toBe(1);
 });
 
@@ -393,7 +339,10 @@ test("admin can review and cancel without a popup, download or sale", async ({
   });
 });
 
-async function mockOwner(page: import("@playwright/test").Page) {
+async function mockOwner(
+  page: import("@playwright/test").Page,
+  fixtures: Record<string, any> = {},
+) {
   await page.addInitScript(() => (sessionStorage.owner = "mock-session"));
   await page.routeWebSocket(/.*/, (ws) =>
     ws.onMessage((raw) => {
@@ -423,6 +372,7 @@ async function mockOwner(page: import("@playwright/test").Page) {
               stations: [],
               printers: [],
               members: [],
+              ...fixtures,
             },
           })),
         }),
@@ -451,4 +401,265 @@ test("phone Wi-Fi setup offers a test page without Windows or an order", async (
   await page.screenshot({ path: "test-results/phone-test.png" });
   await page.getByText("Back to printers").click();
   await expect(page.getByText("Choose printer & test")).toBeVisible();
+});
+
+async function mockShop(page: import("@playwright/test").Page, open = true) {
+  const shop = {
+    name: "Sample Shop",
+    profile: { wait: 5, address: "Main Road", upi: "test@example" },
+    open,
+    rates: defaults,
+  };
+  const submissions: any[] = [];
+  await page.routeWebSocket(/.*/, (ws) => {
+    let version = { querySet: 0, ts: "AAAAAAAAAAA=", identity: 0 };
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw));
+      if (m.type === "ModifyQuerySet") {
+        const endVersion = { ...version, querySet: m.newVersion };
+        const modifications = m.modifications.map((q) => ({
+          type: "QueryUpdated",
+          queryId: q.queryId,
+          logLines: [],
+          value: q.udfPath.includes("track")
+            ? {
+                ...submissions[0],
+                shop: shop.name,
+                number: "TESTORDER",
+                _creationTime: Date.now(),
+                pages: 1,
+                paid: true,
+                status: "Completed",
+                deleted: true,
+              }
+            : shop,
+        }));
+        ws.send(
+          JSON.stringify({
+            type: "Transition",
+            startVersion: version,
+            endVersion,
+            modifications,
+          }),
+        );
+        version = endVersion;
+      }
+      if (m.type === "Action") {
+        submissions.push(m.args[0]);
+        ws.send(
+          JSON.stringify({
+            type: "ActionResponse",
+            requestId: m.requestId,
+            success: true,
+            result: "sample-key",
+            logLines: [],
+          }),
+        );
+      }
+    });
+  });
+  await page.goto("/sample-shop");
+
+  return submissions;
+}
+async function checkWidth(
+  page: import("@playwright/test").Page,
+  width: number,
+) {
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(width);
+}
+
+for (const width of [320, 390, 768, 1366]) {
+  test(
+    "QR customer at " + width + "px handles bad files, camera and removal",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 860 });
+      await mockShop(page);
+      await expect(
+        page.getByRole("button", { name: "Choose files" }),
+      ).toBeVisible();
+      await page.screenshot({
+        path: "test-results/customer-" + width + ".png",
+        fullPage: true,
+      });
+      await checkWidth(page, width);
+      await expect(page.getByText("Print settings")).toHaveCount(0);
+      await page
+        .locator("input[type=file]")
+        .first()
+        .setInputFiles({
+          name: "bad.pdf",
+          mimeType: "application/pdf",
+          buffer: Buffer.from("invalid"),
+        });
+      await expect(page.getByRole("alert")).toBeVisible();
+      const picker = page.waitForEvent("filechooser");
+      await page.getByText("Take photo").click();
+      const f = await picker;
+      expect(await f.element().getAttribute("capture")).toBe("environment");
+      await f.setFiles({
+        name: "A-very-long-camera-filename-on-a-phone-for-qa.png",
+        mimeType: "image/png",
+        buffer: await page.screenshot(),
+      });
+      await expect(
+        page.getByRole("button", { name: "Submit order" }),
+      ).toBeEnabled();
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      await checkWidth(page, width);
+      await page.getByTitle("Remove").click();
+      await expect(
+        page.getByRole("button", { name: "Submit order" }),
+      ).toHaveCount(0);
+    },
+  );
+  test(
+    "Owner at " + width + "px has print controls and usable tabs",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 860 });
+      const order = {
+        _id: "test",
+        number: "A23CD4",
+        _creationTime: Date.now(),
+        expires: Date.now() + 86400000,
+        status: "Pending",
+        method: "Cash",
+        settings: { kind: "Document", paper: "A4", copies: 1 },
+        pages: 4,
+        price: 8,
+        note: "Please staple the pages.",
+      };
+      await mockOwner(page, { orders: [order] });
+      await expect(page.getByText("Print from this device")).toBeEnabled();
+      await expect(
+        page.getByText("Approve & print", { exact: true }),
+      ).toHaveCount(0);
+      await page.screenshot({
+        path: "test-results/owner-" + width + ".png",
+        fullPage: true,
+      });
+      await checkWidth(page, width);
+      for (const name of [
+        "Reports",
+        "Printers",
+        "Shop QR",
+        "Settings",
+        "Orders",
+      ]) {
+        await page.getByRole("button", { name, exact: true }).click();
+        await checkWidth(page, width);
+      }
+      await page.getByLabel("Theme").click();
+      await checkWidth(page, width);
+      await page.screenshot({
+        path: "test-results/owner-dark-" + width + ".png",
+        fullPage: true,
+      });
+    },
+  );
+}
+test("closed shop blocks file selection", async ({ page }) => {
+  await mockShop(page, false);
+  await expect(page.getByText("This shop is closed")).toBeVisible();
+  await expect(page.locator("input[type=file]")).toHaveCount(0);
+});
+test("colour orders route only to ready colour devices", async ({ page }) => {
+  const station = {
+    _id: "st",
+    enabled: true,
+    seen: Date.now(),
+    routes: { colour: "Colour WiFi" },
+  };
+  const printers = [
+    "Mono USB",
+    "Colour WiFi",
+    "Offline LAN",
+    "Microsoft Print to PDF",
+  ].map((name, i) => ({
+    _id: "p" + i,
+    name,
+    station: "st",
+    data: { color: i !== 0, error: i === 2 ? "Offline" : "" },
+  }));
+  const order = {
+    _id: "test",
+    number: "DEMO",
+    _creationTime: Date.now(),
+    expires: Date.now() + 86400000,
+    status: "Pending",
+    method: "Cash",
+    settings: { kind: "Document", paper: "A4", copies: 1, color: true },
+    pages: 1,
+    price: 10,
+  };
+  await mockOwner(page, { orders: [order], printers, stations: [station] });
+  await expect(
+    page.getByText("Approve & print", { exact: true }),
+  ).toBeEnabled();
+  await expect(page.locator('select[aria-label="Printer"] option')).toHaveText([
+    "Default: Colour WiFi",
+    "Colour WiFi",
+  ]);
+});
+
+for (const [format, service, price] of [
+  ["jpeg", "Documents", 2],
+  ["png", "ID cards", 5],
+  ["webp", "Photos", 40],
+] as const) {
+  test(
+    "mobile " + format + " selection and " + service + " submission",
+    async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 812 });
+      const orders = await mockShop(page);
+      await page.getByRole("button", { name: service, exact: true }).click();
+      const { default: sharp } = await import("sharp");
+      const image = await sharp({
+        create: { width: 580, height: 380, channels: 3, background: "white" },
+      })
+        .toFormat(format)
+        .toBuffer();
+      await page
+        .locator("input[type=file]")
+        .first()
+        .setInputFiles({
+          name: "sample." + format,
+          mimeType: "image/" + format,
+          buffer: image,
+        });
+      await page
+        .getByRole("button", { name: "Submit order" })
+        .click({ timeout: 40000 });
+      await expect(page.getByText("#TESTORDER")).toBeVisible({
+        timeout: 15000,
+      });
+      expect(orders).toHaveLength(1);
+      expect(orders[0]).toMatchObject({ method: "Cash", price });
+      expect(orders[0].images).toHaveLength(1);
+    },
+  );
+}
+test("file limits reject oversized or excessive selections locally", async ({
+  page,
+}) => {
+  const submissions = await mockShop(page);
+  const input = page.locator("input[type=file]").first();
+  await input.evaluate((el) => {
+    const files = new DataTransfer();
+    files.items.add(new File([new Uint8Array(25000001)], "oversize.pdf"));
+    (el as HTMLInputElement).files = files.files;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect(page.getByRole("alert")).toContainText("25 MB");
+  await input.setInputFiles(
+    Array.from({ length: 21 }, (_, i) => ({
+      name: i + ".pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("test"),
+    })),
+  );
+  await expect(page.getByRole("alert")).toContainText("20 files");
+  expect(submissions).toEqual([]);
 });
