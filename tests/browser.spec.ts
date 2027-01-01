@@ -48,13 +48,13 @@ test("phone card crop, proof and export", async ({ page }) => {
   page.on("pageerror", (e) => console.error(e.message));
   await page.setViewportSize({ width: 390, height: 850 });
   await page.goto("/");
-  await page.getByText("ID cards").click();
+  await expect(page.getByText("ID cards")).toHaveCount(0);
   await page.getByText("Try a sample file").click();
   await expect(page.getByText(/Edges detected/)).toBeVisible({
     timeout: 45000,
   });
   await page.getByText("Try a sample file").click();
-  await expect(page.getByText("Sample.png")).toHaveCount(2);
+  await expect(page.getByText("Sample ID card.png")).toHaveCount(2);
   await page.getByText("Preview sheets", { exact: true }).click();
   await expect(page.getByAltText("Sheet preview")).toBeVisible({
     timeout: 20000,
@@ -97,9 +97,9 @@ test("PDF page selection and optional customer note", async ({ page }) => {
 test("Hindi and Kannada service controls", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Language").selectOption("hi");
-  await expect(page.getByText("दस्तावेज़", { exact: true })).toBeVisible();
+  await expect(page.getByText("फ़ाइल जोड़ें", { exact: true })).toBeVisible();
   await page.getByLabel("Language").selectOption("kn");
-  await expect(page.getByText("ಗುರುತಿನ ಚೀಟಿ", { exact: true })).toBeVisible();
+  await expect(page.getByText("ಫೈಲ್ ಸೇರಿಸಿ", { exact: true })).toBeVisible();
 });
 
 test("device print isolates both pages and only prints after approval", async ({
@@ -403,9 +403,14 @@ test("phone Wi-Fi setup offers a test page without Windows or an order", async (
   await expect(page.getByText("Choose printer & test")).toBeVisible();
 });
 
-async function mockShop(page: import("@playwright/test").Page, open = true) {
+async function mockShop(
+  page: import("@playwright/test").Page,
+  open = true,
+  uploadMB = 100,
+) {
   const shop = {
     name: "Sample Shop",
+    uploadMB,
     profile: { wait: 5, address: "Main Road", upi: "test@example" },
     open,
     rates: defaults,
@@ -614,10 +619,17 @@ for (const [format, service, price] of [
     async ({ page }) => {
       await page.setViewportSize({ width: 375, height: 812 });
       const orders = await mockShop(page);
-      await page.getByRole("button", { name: service, exact: true }).click();
+      await expect(
+        page.getByRole("button", { name: service, exact: true }),
+      ).toHaveCount(0);
       const { default: sharp } = await import("sharp");
       const image = await sharp({
-        create: { width: 580, height: 380, channels: 3, background: "white" },
+        create: {
+          width: format === "png" ? 856 : format === "webp" ? 350 : 580,
+          height: format === "png" ? 540 : format === "webp" ? 450 : 380,
+          channels: 3,
+          background: "white",
+        },
       })
         .toFormat(format)
         .toBuffer();
@@ -648,11 +660,11 @@ test("file limits reject oversized or excessive selections locally", async ({
   const input = page.locator("input[type=file]").first();
   await input.evaluate((el) => {
     const files = new DataTransfer();
-    files.items.add(new File([new Uint8Array(25000001)], "oversize.pdf"));
+    files.items.add(new File([new Uint8Array(100000001)], "oversize.pdf"));
     (el as HTMLInputElement).files = files.files;
     el.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await expect(page.getByRole("alert")).toContainText("25 MB");
+  await expect(page.getByRole("alert")).toContainText("100 MB");
   await input.setInputFiles(
     Array.from({ length: 21 }, (_, i) => ({
       name: i + ".pdf",
@@ -663,3 +675,40 @@ test("file limits reject oversized or excessive selections locally", async ({
   await expect(page.getByRole("alert")).toContainText("20 files");
   expect(submissions).toEqual([]);
 });
+
+for (const limit of [3, 100])
+  test("shop upload boundary " + limit + " MB", async ({ page }) => {
+    const orders = await mockShop(page, true, limit);
+    await expect(
+      page.getByText("Up to " + limit + " MB each", { exact: false }),
+    ).toBeVisible();
+    const input = page.locator("input[type=file]").first();
+    async function choose(size: number) {
+      await input.evaluate(async (el, n) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 350;
+        canvas.height = 450;
+        const b = await new Promise<Blob>((resolve) =>
+          canvas.toBlob((x) => resolve(x!)),
+        );
+        const files = new DataTransfer();
+        files.items.add(
+          new File([b, new Uint8Array(n - b.size)], "photo.png", {
+            type: "image/png",
+          }),
+        );
+        (el as HTMLInputElement).files = files.files;
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }, size);
+    }
+    await choose(limit * 1000000 + 1);
+    await expect(page.getByRole("alert")).toContainText(limit + " MB");
+    await choose(limit * 1000000);
+    await page.getByText("Use full page").click();
+    await page.getByRole("button", { name: "Submit order" }).click();
+    await expect(page.getByText("#TESTORDER")).toBeVisible();
+    expect(orders[0]).toMatchObject({
+      sourceBytes: [limit * 1000000],
+      price: 2,
+    });
+  });

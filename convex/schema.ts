@@ -23,6 +23,7 @@ export default defineSchema({
     .index("key", ["key"])
     .index("time", ["time"]),
   shops: t({
+    uploadMB: v.optional(num),
     slug: str,
     name: str,
     active: v.boolean(),

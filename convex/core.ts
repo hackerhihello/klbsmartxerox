@@ -1,3 +1,4 @@
+import { checkSources, maxUploadMB } from "../packages/shared/uploads";
 import { validUpi, upiHint, logoHint } from "../packages/shared/shop-profile";
 import { routing } from "../packages/shared/printers";
 import { slugFromName } from "../packages/shared/shop-url";
@@ -137,6 +138,7 @@ async function shopInfo(c, slug) {
   check(s, "Shop not found");
   return {
     ...s,
+    uploadMB: s.uploadMB ?? maxUploadMB,
     open: live(s) && s.open,
     rates: (await one(c, "servicePricing", "shop", s._id)).data,
     mode: "Convex",
@@ -176,19 +178,37 @@ export const track = query({
     };
   },
 });
-export const gate = internal(async (c: any, { slug }: any) => {
+function validateUpload(limit: number, sizes?: number[]) {
+  // Older clients only accepted 25 MB. Require an updated client for custom limits.
+  if (sizes === undefined && limit === maxUploadMB) return;
+  checkSources(sizes ?? [], limit);
+}
+export const gate = internal(async (c: any, { slug, sourceBytes }: any) => {
   const s = await shopInfo(c, slug);
   check(s.open, "Shop closed");
+  validateUpload(s.uploadMB, sourceBytes);
   await limit(c, "upload:" + slug, 20);
   return { shop: s._id, mode: s.mode };
 });
 export const add = internal(
   async (
     c: any,
-    { slug, key, settings, pages, price, name, note, method, storage }: any,
+    {
+      slug,
+      sourceBytes,
+      key,
+      settings,
+      pages,
+      price,
+      name,
+      note,
+      method,
+      storage,
+    }: any,
   ) => {
     const s = await shopInfo(c, slug),
       shop = s._id;
+    validateUpload(s.uploadMB, sourceBytes);
     check(storage.file && !storage.drive, "Convex storage required");
     check(
       s.open && price === quote(settings, pages, s.rates),
@@ -590,7 +610,14 @@ export const manage = mutation({
   args: { token: str, op: str, id: v.optional(str), value: data },
   handler: async (c: any, { token, op, id, value }) => {
     const admin = await who(c, token);
-    if (op === "plans") {
+    if (op === "uploadLimit") {
+      check(c.db.normalizeId("shops", id));
+      check(
+        Number.isSafeInteger(value) && value >= 1 && value <= maxUploadMB,
+        "Enter a whole number from 1 to 100 MB",
+      );
+      await c.db.patch(id, { uploadMB: value });
+    } else if (op === "plans") {
       for (const k of Object.keys(plans))
         check(Number.isFinite(value[k]) && value[k] >= 0);
       const old = await c.db.query("platform").first();

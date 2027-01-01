@@ -452,3 +452,51 @@ test("reviewed plan changes preserve days and reject duplicate or unpaid submiss
     (await t.query(core.admin, { token: key })).subs.map((s) => s.data.amount),
   ).toEqual([0, 0, 999]);
 }, 30000);
+
+test("only super admin can set a per-shop source file limit", async () => {
+  const { t, core, files, token, other, request } = await orderFixture();
+  const shop = (await t.query(core.dashboard, { token })).shop;
+  const key = crypto.randomUUID();
+  await t.run(async (c) => {
+    const user = await c.db.insert("users", {
+      admin: true,
+      disabled: false,
+      login: "admin-test",
+      hash: "stub",
+      seen: 0,
+    });
+    await c.db.insert("sessions", {
+      user,
+      key,
+      expires: Date.now() + 86400000,
+    });
+  });
+
+  const save = (value: number, session = key) =>
+    t.mutation(core.manage, {
+      token: session,
+      id: shop._id,
+      op: "uploadLimit",
+      value,
+    });
+  expect(shop.uploadMB).toBe(100);
+  await expect(save(5, token)).rejects.toThrow("Access denied");
+  for (const n of [0, 1.5, 101])
+    await expect(save(n)).rejects.toThrow("whole number");
+  await save(3);
+  expect((await t.query(core.storefront, { slug: shop.slug })).uploadMB).toBe(
+    3,
+  );
+  expect((await t.query(core.dashboard, { token: other })).shop.uploadMB).toBe(
+    100,
+  );
+  await expect(t.action(files.submit, request)).rejects.toThrow("3 MB");
+  await expect(
+    t.action(files.submit, { ...request, sourceBytes: [1, 3000001] }),
+  ).rejects.toThrow("3 MB");
+  await t.action(files.submit, { ...request, sourceBytes: [3000000] });
+  await save(100);
+  expect((await t.query(core.storefront, { slug: shop.slug })).uploadMB).toBe(
+    100,
+  );
+}, 30000);

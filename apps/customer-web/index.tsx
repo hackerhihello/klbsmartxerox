@@ -1,13 +1,11 @@
+import { inferUpload, layoutFor, sheetsFor, type Upload } from "./auto-layout";
 import { t } from "../../packages/ui/locale";
 import { useState, useRef } from "react";
 import { useAction, useQuery } from "convex/react";
 import {
-  Files,
   FileText,
   FolderOpen,
   CircleCheck,
-  IdCard,
-  Image,
   UploadCloud,
   Camera,
   ArrowRight,
@@ -21,13 +19,8 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { api } from "../../convex/ref";
-import { initial, defaults, quote } from "../../packages/shared";
-import {
-  read,
-  compose,
-  canvas,
-  type Source,
-} from "../../packages/document-processing";
+import { defaults, quote } from "../../packages/shared";
+import { read, compose, canvas } from "../../packages/document-processing";
 import {
   money,
   params,
@@ -69,7 +62,7 @@ async function example(kind) {
   a.fillText("Fictional " + kind + " / Preview only", -290, 10);
   a.fillText("The Paper Club", -290, 90);
   const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!)));
-  return new File([blob], "Sample.png");
+  return new File([blob], "Sample ID card.png");
 }
 function Tracking({ id, shop }) {
   const o = useQuery(api.core.track, { key: id }),
@@ -141,9 +134,11 @@ export default function Customer() {
     <p>Opening shop…</p>
   );
 }
+import { checkSources, maxUploadMB } from "../../packages/shared/uploads";
 export function Studio({ shop }) {
-  const [files, set] = useState<Source[]>([]),
-    [s, change] = useState(initial),
+  const limit = shop.uploadMB ?? maxUploadMB;
+  const [files, set] = useState<Upload[]>([]),
+    [fullPage, setFullPage] = useState(false),
     [busy, wait] = useState(""),
     [result, preview] = useState<Awaited<ReturnType<typeof compose>>>(),
     [note, setNote] = useState(""),
@@ -154,8 +149,11 @@ export function Studio({ shop }) {
     cameraPicker = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
   const send = useAction(api.files.submit);
+  const s = layoutFor(files, fullPage);
   const card = s.kind === "ID card";
-  function replace(next) {
+  function replace(next: Upload[]) {
+    if (!next.length) setFullPage(false);
+    if (next.length !== files.length) C(-1);
     set(next);
     preview(undefined);
   }
@@ -165,10 +163,12 @@ export function Studio({ shop }) {
     wait("Preparing documents…");
     try {
       if (files.length + list.length > 20) throw Error("20 files maximum");
-      const added: Source[] = [];
-      for (const f of list) added.push(await read(f, card));
+      const added: Upload[] = [];
+      for (const f of list)
+        added.push(await inferUpload(await read(f, false, limit)));
       replace([...files, ...added]);
-      if (card && demo) C(files.length);
+      if (demo && layoutFor([...files, ...added], fullPage).kind === "ID card")
+        C(files.length);
     } catch (e) {
       issue(e instanceof Error ? e.message : "Unable to open this file.");
     } finally {
@@ -180,16 +180,18 @@ export function Studio({ shop }) {
     submitting.current = true;
     issue("");
     try {
+      const sourceBytes = files.map((f) => f.sourceBytes);
+      checkSources(sourceBytes, limit);
       if (demo) {
         if (result) download(result.pdf, "KLB-preview.pdf");
         else {
           wait("Building preview…");
-          preview(await compose(files, s));
+          preview(await compose(sheetsFor(files, card), s));
         }
         return;
       }
       wait(tr("Submitting…", "ಕಳುಹಿಸಲಾಗುತ್ತಿದೆ…", "भेज रहे हैं…"));
-      const { images } = await compose(files, s);
+      const { images } = await compose(sheetsFor(files, card), s);
       const price = quote(s, images.length, shop.rates);
       const key = await send({
         slug,
@@ -198,6 +200,7 @@ export function Studio({ shop }) {
         ...(note.trim() ? { note: note.trim() } : {}),
         settings: s,
         price,
+        sourceBytes,
         images,
       });
       history.replaceState(
@@ -236,7 +239,7 @@ export function Studio({ shop }) {
       }}
     />
   );
-  const r = shop.rates;
+
   return (
     <div className={demo ? "" : "quick-order"}>
       <div className="shop row">
@@ -266,7 +269,7 @@ export function Studio({ shop }) {
       </div>
       {demo && (
         <h1>
-          {tr("What are you printing?", "ಏನು ಮುದ್ರಿಸಬೇಕು?", "क्या प्रिंट करना है?")}
+          {tr("Send files to print", "ಮುದ್ರಿಸಲು ಫೈಲ್ ಕಳುಹಿಸಿ", "प्रिंट के लिए फ़ाइल भेजें")}
         </h1>
       )}
       {!shop.open ? (
@@ -278,50 +281,6 @@ export function Studio({ shop }) {
       ) : (
         <div className={demo ? "workspace" : "stack upload-panel"}>
           <div className="stack">
-            <div className="grid grid-cols-3 gap-3 services">
-              {[
-                [
-                  Files,
-                  "Document",
-                  tr("Documents", "ದಾಖಲೆಗಳು", "दस्तावेज़"),
-                  r.mono,
-                ],
-                [
-                  IdCard,
-                  "ID card",
-                  tr("ID cards", "ಗುರುತಿನ ಚೀಟಿ", "पहचान पत्र"),
-                  r.card,
-                ],
-                [Image, "Photo", tr("Photos", "ಫೋಟೋಗಳು", "फ़ोटो"), r.photo],
-              ].map(([Icon, k, title, amount]: any) => (
-                <button
-                  key={k}
-                  disabled={!!busy}
-                  aria-pressed={s.kind === k}
-                  className={"service " + (s.kind === k ? "selected" : "")}
-                  onClick={() => {
-                    if (s.kind === k) return;
-                    if (
-                      files.length &&
-                      !confirm("Clear files and switch service?")
-                    )
-                      return;
-                    replace([]);
-                    C(-1);
-                    change({
-                      ...initial,
-                      kind: k,
-                      color: k === "Photo",
-                      ...(k === "Photo" ? { w: 35, h: 45, gap: 3 } : {}),
-                    });
-                  }}
-                >
-                  <Icon />
-                  <strong>{title}</strong>
-                  {demo && <small>From {money(amount)}</small>}
-                </button>
-              ))}
-            </div>
             <fieldset disabled={!!busy} className="panel">
               {demo && (
                 <h2>
@@ -367,9 +326,9 @@ export function Studio({ shop }) {
                   <small>
                     PDF, JPG, PNG, WebP ·{" "}
                     {tr(
-                      "Up to 25 MB each",
-                      "ತಲಾ 25 MB ವರೆಗೆ",
-                      "हर फ़ाइल 25 MB तक",
+                      "Up to " + limit + " MB each",
+                      "ತಲಾ " + limit + " MB ವರೆಗೆ",
+                      "हर फ़ाइल " + limit + " MB तक",
                     )}
                   </small>
                 )}
@@ -400,7 +359,7 @@ export function Studio({ shop }) {
                 {demo && (
                   <button
                     className="link"
-                    onClick={async () => upload([await example(s.kind)])}
+                    onClick={async () => upload([await example("ID card")])}
                   >
                     {t("Try a sample file")}
                   </button>
@@ -417,6 +376,32 @@ export function Studio({ shop }) {
                   {tr("Ready to send", "ಕಳುಹಿಸಲು ಸಿದ್ಧ", "भेजने के लिए तैयार")} (
                   {files.length})
                 </h2>
+              )}
+              {s.kind !== "Document" && (
+                <div role="status" className="auto-layout">
+                  <span>
+                    {card
+                      ? tr(
+                          "ID card size",
+                          "ಗುರುತಿನ ಚೀಟಿ ಗಾತ್ರ",
+                          "पहचान पत्र का आकार",
+                        )
+                      : tr(
+                          "4 photos · 35 × 45 mm",
+                          "4 ಫೋಟೋಗಳು · 35 × 45 mm",
+                          "4 फ़ोटो · 35 × 45 mm",
+                        )}
+                  </span>
+                  <button
+                    onClick={() => {
+                      setFullPage(true);
+                      C(-1);
+                      preview(undefined);
+                    }}
+                  >
+                    {tr("Use full page", "ಪೂರ್ಣ ಪುಟ ಬಳಸಿ", "पूरा पेज इस्तेमाल करें")}
+                  </button>
+                </div>
               )}
               {files.map((f, i) => {
                 const edit = (x) =>

@@ -63,6 +63,7 @@ export const submit = action({
     slug: str,
     settings: v.any(),
     images: v.array(v.bytes()),
+    sourceBytes: v.optional(v.array(v.number())),
     name: str,
     note: v.optional(str),
     method: str,
@@ -94,7 +95,10 @@ export const submit = action({
       !Object.hasOwn(sizes, s.paper)
     )
       throw Error("Maximum 14 MB of processed sheets");
-    await c.runMutation(api.core.gate, { slug });
+    await c.runMutation(api.core.gate, {
+      slug,
+      ...(a.sourceBytes ? { sourceBytes: a.sourceBytes } : {}),
+    });
     const pdf = await PDFDocument.create();
     const dims = sizes[s.paper].map((n) => (n * 72) / 25.4);
     if (s.landscape) dims.reverse();

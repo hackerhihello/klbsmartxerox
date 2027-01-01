@@ -5,7 +5,9 @@ import { impose, selectPages, sizes, type Settings } from "../shared";
 pdfjs.GlobalWorkerOptions.workerSrc = worker;
 type Canvas = HTMLCanvasElement;
 export type Point = [number, number];
+import { checkSources, maxUploadMB } from "../shared/uploads";
 export type Source = {
+  sourceBytes: number;
   name: string;
   src?: Canvas;
   pdf?: pdfjs.PDFDocumentProxy;
@@ -115,10 +117,14 @@ async function warp(c: Canvas, p: Point[]) {
     for (const t of [a, b, m, src, out]) t.delete();
   }
 }
-export async function read(file: File, crop: boolean): Promise<Source> {
-  if (file.size > 25000000) throw Error("25 MB maximum per source");
+export async function read(
+  file: File,
+  crop: boolean,
+  limit = maxUploadMB,
+): Promise<Source> {
+  checkSources([file.size], limit);
   const head = new Uint8Array(await file.slice(0, 12).arrayBuffer()),
-    base = { name: file.name, range: "", angle: 0 };
+    base = { sourceBytes: file.size, name: file.name, range: "", angle: 0 };
   if (String.fromCharCode(...head.slice(0, 5)) === "%PDF-") {
     const pdf = await pdfjs.getDocument({
       data: await file.arrayBuffer(),
@@ -311,7 +317,10 @@ export async function compose(inputs: Source[], s: Settings) {
       ),
     );
     bytes += jpeg.size;
-    if (bytes > 14000000) throw Error("Over 14 MB. Split into smaller orders.");
+    if (bytes > 14000000)
+      throw Error(
+        "Prepared sheets exceed 14 MB. Split the files into smaller orders.",
+      );
     const buf = await jpeg.arrayBuffer();
     result.push(buf);
     const width = (W * 72) / 25.4,

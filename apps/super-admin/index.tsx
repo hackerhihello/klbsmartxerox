@@ -42,6 +42,70 @@ function exportSales(d) {
     "subscription-report.csv",
   );
 }
+import { maxUploadMB } from "../../packages/shared/uploads";
+function UploadLimit({ shop }) {
+  const current = shop.uploadMB ?? maxUploadMB;
+  const [draft, setDraft] = useState<string | null>(null),
+    [saving, setSaving] = useState(false),
+    [saved, setSaved] = useState(false);
+  const manage = useMutation(api.core.manage);
+  return (
+    <form
+      className="stack"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (saving || draft === null || Number(draft) === current) return;
+        setSaving(true);
+        try {
+          await manage({
+            token,
+            op: "uploadLimit",
+            id: shop._id,
+            value: Number(draft),
+          });
+          setDraft(null);
+          setSaved(true);
+        } catch (e) {
+          error(e);
+        } finally {
+          setSaving(false);
+        }
+      }}
+    >
+      <label>
+        Maximum upload per file (MB)
+        <input
+          type="number"
+          min="1"
+          max={maxUploadMB}
+          step="1"
+          required
+          disabled={saving}
+          value={draft ?? String(current)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setSaved(false);
+          }}
+        />
+      </label>
+      <small>
+        1–{maxUploadMB} MB per original file for /{shop.slug}. Prepared sheets
+        can total up to 14 MB per order.
+      </small>
+      <div className="row">
+        <button
+          disabled={saving || draft === null || current === Number(draft)}
+        >
+          {saving ? "Saving…" : "Save upload limit"}
+        </button>
+        <span role="status">
+          {saved ? "Saved · " : ""}
+          {current} MB per file
+        </span>
+      </div>
+    </form>
+  );
+}
 export default function Admin() {
   const d = useQuery(api.core.admin, token ? { token } : "skip"),
     manage = useMutation(api.core.manage),
@@ -118,6 +182,7 @@ export default function Admin() {
                 ? "Expired"
                 : "Active"}
           </h2>
+          <UploadLimit shop={s} />
           <Subscription
             shop={s}
             plans={d.plans}
