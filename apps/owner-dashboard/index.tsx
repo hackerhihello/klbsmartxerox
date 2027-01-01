@@ -13,7 +13,16 @@ import {
 import { t, t as translate } from "../../packages/ui/locale";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useAction } from "convex/react";
-import { Bell, Printer, Eye, CheckCircle2 } from "lucide-react";
+import {
+  Bell,
+  Printer,
+  Eye,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  X,
+  CheckCircle2,
+} from "lucide-react";
 import { api } from "../../convex/ref";
 import {
   desktop,
@@ -24,11 +33,10 @@ import {
   Receipt,
   error,
   tr,
-  Preview,
 } from "../../packages/ui/common";
 import { Account, Logout } from "../../packages/ui/login";
-import { read, compose } from "../../packages/document-processing";
-import { initial } from "../../packages/shared";
+import { read, type Source } from "../../packages/document-processing";
+
 const token = sessionStorage.owner;
 export default function Owner() {
   return token ? <Board /> : <Account />;
@@ -235,7 +243,7 @@ function Board() {
     </div>
   );
 }
-function Layout({ o, clear }) {
+function Layout({ o }) {
   const [angle, A] = useState(o.settings.edit?.angle ?? 0),
     [reverse, R] = useState(o.settings.edit?.reverse ?? false),
     [duplex, D] = useState(o.settings.duplex);
@@ -264,9 +272,7 @@ function Layout({ o, clear }) {
         </label>
         <button
           onClick={() =>
-            edit({ token, order: o._id, angle, reverse, duplex })
-              .then(clear)
-              .catch(error)
+            edit({ token, order: o._id, angle, reverse, duplex }).catch(error)
           }
         >
           Apply and recalculate
@@ -275,11 +281,136 @@ function Layout({ o, clear }) {
     </details>
   );
 }
+
+function OrderPreview({ o, close }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const get = useAction(api.files.download);
+  const [pdf, setPdf] = useState<Source["pdf"]>(),
+    [page, setPage] = useState(1),
+    [sheet, setSheet] = useState(""),
+    [failed, fail] = useState(false);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  useEffect(() => {
+    let stopped = false,
+      doc: Source["pdf"];
+    async function load() {
+      const bytes = await get({ token, order: o._id });
+      if (stopped) return;
+      doc = (await read(new File([bytes], "preview.pdf"), false)).pdf;
+      if (!doc) throw Error("Invalid PDF");
+      if (stopped) await doc.loadingTask.destroy();
+      else setPdf(doc);
+    }
+    load().catch(() => {
+      if (!stopped) fail(true);
+    });
+    return () => {
+      stopped = true;
+      void doc?.loadingTask.destroy();
+    };
+  }, [get, o._id]);
+  useEffect(() => {
+    if (!pdf) return;
+    let stopped = false,
+      url = "";
+    async function render() {
+      const sheet = await pdf!.getPage(page);
+      if (stopped) return;
+      const viewport = sheet.getViewport({ scale: 2 });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      await sheet.render({ canvas, viewport }).promise;
+      sheet.cleanup();
+      canvas.toBlob(
+        (blob) => {
+          if (stopped) return;
+          if (!blob) return fail(true);
+          url = URL.createObjectURL(blob);
+          setSheet(url);
+        },
+        "image/jpeg",
+        0.94,
+      );
+    }
+    render().catch(() => {
+      if (!stopped) fail(true);
+    });
+    return () => {
+      stopped = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [pdf, page]);
+  function go(n: number) {
+    setSheet("");
+    setPage(n);
+  }
+  return (
+    <dialog
+      ref={ref}
+      className="order-preview"
+      aria-label={t("Preview")}
+      onClose={close}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) ref.current?.close();
+      }}
+    >
+      <div>
+        <div className="row justify-between">
+          <strong>
+            {t("Preview")} · #{o.number}
+          </strong>
+          <button
+            aria-label={tr("Close preview", "ಮುಚ್ಚಿ", "बंद करें")}
+            onClick={() => ref.current?.close()}
+          >
+            <X />
+          </button>
+        </div>
+        <div className="sheet-view">
+          {failed ? (
+            <p role="alert">
+              Unable to preview this file. Close and try again.
+            </p>
+          ) : sheet ? (
+            <img src={sheet} alt="Sheet preview" />
+          ) : (
+            <p role="status">Loading…</p>
+          )}
+        </div>
+        {pdf && pdf.numPages > 1 && (
+          <div className="row justify-center">
+            <button
+              disabled={page === 1 || !sheet}
+              aria-label="Previous page"
+              onClick={() => go(page - 1)}
+            >
+              <ChevronLeft />
+            </button>
+            <span aria-live="polite">
+              {page} / {pdf.numPages}
+            </span>
+            <button
+              disabled={page === pdf.numPages || !sheet}
+              aria-label="Next page"
+              onClick={() => go(page + 1)}
+            >
+              <ChevronRight />
+            </button>
+          </div>
+        )}
+      </div>
+    </dialog>
+  );
+}
 function Order({ o, shopName, printers, stations, now, setup }) {
   const command = useMutation(api.core.command),
     get = useAction(api.files.download),
     [device, D] = useState(""),
-    [images, I] = useState<ArrayBuffer[]>(),
+    [preview, showPreview] = useState(false),
+    [more, expand] = useState(false),
     [busy, B] = useState(false);
   const s = o.settings,
     ready = ["Pending", "Held"].includes(o.status),
@@ -292,6 +423,10 @@ function Order({ o, shopName, printers, stations, now, setup }) {
     now,
   );
   const printable = (ready || sent) && !o.deleted && o.expires > now;
+  const canPreview = !o.deleted && o.expires > now;
+  const moreLabel = tr("More actions", "ಇನ್ನಷ್ಟು ಆಯ್ಕೆಗಳು", "अन्य विकल्प");
+  const manualOnly = !desktop && !!reason;
+  const printLabel = ready ? "Print" : "Reprint";
   async function manual() {
     if (
       sent &&
@@ -401,10 +536,13 @@ function Order({ o, shopName, printers, stations, now, setup }) {
           {o.note}
         </div>
       )}
-      {ready && !o.paid && !o.deleted && (
-        <Layout o={o} clear={() => I(undefined)} />
+      {preview && canPreview && (
+        <OrderPreview
+          key={o.printRevision ?? 0}
+          o={o}
+          close={() => showPreview(false)}
+        />
       )}
-      {images && !o.deleted && <Preview images={images} />}
       {printable && reason && (desktop || stations.length > 0) && (
         <div className="row printer-hint" role="status">
           {reason}
@@ -420,97 +558,87 @@ function Order({ o, shopName, printers, stations, now, setup }) {
       {(ready || sent) && !o.deleted && !printable && (
         <p>Print file expired. Ask the customer to upload it again.</p>
       )}
-      <div className="row order-actions">
-        {!o.deleted && (
-          <button
-            disabled={busy}
-            onClick={async () => {
-              if (images) return I(undefined);
-              B(true);
-              try {
-                const f = await read(
-                  new File([await get({ token, order: o._id })], "preview.pdf"),
-                  false,
-                );
-                I(
-                  (
-                    await compose([f], {
-                      ...initial,
-                      paper: s.paper,
-                      landscape: s.landscape,
-                      color: true,
-                      margin: 0,
-                      auto: false,
-                    })
-                  ).images,
-                );
-              } catch (e) {
-                error(e);
-              } finally {
-                B(false);
+      <div className="order-actions">
+        {printable &&
+          (manualOnly ? (
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={manual}
+              title={
+                ready ? "Print from this device" : "Retry from this device"
               }
-            }}
+            >
+              <Printer />
+              {t(printLabel)}
+            </button>
+          ) : (
+            act(ready ? "Approve" : "Reprint", printLabel, true)
+          ))}
+        {canPreview && (
+          <button
+            className="order-icon"
+            aria-haspopup="dialog"
+            aria-label={t("Preview")}
+            title={t("Preview")}
+            disabled={busy}
+            onClick={() => showPreview(true)}
           >
             <Eye />
-            {images ? "Hide" : t("Preview")}
           </button>
         )}
-        {printable && choices.length > 0 && (
-          <select
-            aria-label="Printer"
-            value={device}
-            onChange={(e) => D(e.target.value)}
-          >
-            <option value="">
-              {fallback ? "Default: " + fallback.name : "Select printer"}
-            </option>
-            {device && !choices.some((p) => p._id === device) && (
-              <option disabled value={device}>
-                Unavailable
-              </option>
-            )}
-            {choices.map((p) => (
-              <option key={p._id} value={p._id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        )}
-        {printable && !desktop && (
-          <button
-            className={reason ? "primary" : ""}
-            disabled={busy}
-            onClick={manual}
-          >
-            <Printer />
-            {ready ? "Print from this device" : "Retry from this device"}
-          </button>
-        )}
-        {ready && (
-          <>{(desktop || !reason) && act("Approve", "Approve & print", true)}</>
-        )}
-        {sent && (
-          <>
-            {!o.deleted && (desktop || !reason) && act("Reprint")}
-            {act("Completed", "Confirm completion")}
-          </>
-        )}
-
-        {!o.paid &&
-          !["Cancelled", "Rejected"].includes(o.status) &&
-          act("Paid", "Mark paid")}
-        <Receipt o={{ ...o, shop: shopName }} />
+        <button
+          className="order-icon"
+          aria-label={moreLabel}
+          title={moreLabel}
+          aria-expanded={more}
+          aria-controls={"actions-" + o._id}
+          onClick={() => expand(!more)}
+        >
+          <ChevronDown />
+        </button>
       </div>
-      {(ready || sent || o.status === "Approved") && (
-        <details className="order-more">
-          <summary>{tr("More actions", "ಇನ್ನಷ್ಟು ಆಯ್ಕೆಗಳು", "अन्य विकल्प")}</summary>
-          <div className="row">
-            {ready && o.status !== "Held" && act("Held", "Hold")}
-            {ready && act("Rejected", "Reject")}
-            {act("Cancelled", "Cancel")}
-          </div>
-        </details>
-      )}
+      <div hidden={!more} id={"actions-" + o._id} className="order-more">
+        {ready && !o.paid && canPreview && <Layout o={o} />}
+        <div className="row">
+          {printable && choices.length > 0 && (
+            <select
+              aria-label="Printer"
+              value={device}
+              onChange={(e) => D(e.target.value)}
+            >
+              <option value="">
+                {fallback ? "Default: " + fallback.name : "Select printer"}
+              </option>
+              {device && !choices.some((p) => p._id === device) && (
+                <option disabled value={device}>
+                  Unavailable
+                </option>
+              )}
+              {choices.map((p) => (
+                <option key={p._id} value={p._id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {printable && !desktop && !manualOnly && (
+            <button disabled={busy} onClick={manual}>
+              <Printer />
+              {ready ? "Print from this device" : "Retry from this device"}
+            </button>
+          )}
+          {sent && act("Completed", "Confirm completion")}
+          {!o.paid &&
+            !["Cancelled", "Rejected"].includes(o.status) &&
+            act("Paid", "Mark paid")}
+          <Receipt o={{ ...o, shop: shopName }} />
+          {ready && o.status !== "Held" && act("Held", "Hold")}
+          {ready && act("Rejected", "Reject")}
+          {(ready || sent || o.status === "Approved") &&
+            act("Cancelled", "Cancel")}
+        </div>
+      </div>
     </section>
   );
 }

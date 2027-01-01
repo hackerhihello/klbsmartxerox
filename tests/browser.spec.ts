@@ -537,7 +537,27 @@ for (const width of [320, 390, 768, 1366]) {
         note: "Please staple the pages.",
       };
       await mockOwner(page, { orders: [order] });
-      await expect(page.getByText("Print from this device")).toBeEnabled();
+      const row = page.locator(".order-actions");
+      await expect(
+        row.getByRole("button", { name: "Print", exact: true }),
+      ).toBeEnabled();
+      await expect(row.getByRole("button", { name: "Preview" })).toHaveText("");
+      const arrow = row.getByRole("button", { name: "More actions" });
+      const paid = page.getByRole("button", { name: "Mark paid" });
+      await expect(paid).toBeHidden();
+      expect(
+        await row
+          .locator("button")
+          .evaluateAll(
+            (btns) =>
+              new Set(btns.map((b) => b.getBoundingClientRect().top)).size,
+          ),
+      ).toBe(1);
+      await arrow.click();
+      await expect(paid).toBeVisible();
+      await checkWidth(page, width);
+      await arrow.click();
+      await expect(paid).toBeHidden();
       await expect(
         page.getByText("Approve & print", { exact: true }),
       ).toHaveCount(0);
@@ -601,8 +621,11 @@ test("colour orders route only to ready colour devices", async ({ page }) => {
   };
   await mockOwner(page, { orders: [order], printers, stations: [station] });
   await expect(
-    page.getByText("Approve & print", { exact: true }),
+    page
+      .locator(".order-actions")
+      .getByRole("button", { name: "Print", exact: true }),
   ).toBeEnabled();
+  await page.getByRole("button", { name: "More actions" }).click();
   await expect(page.locator('select[aria-label="Printer"] option')).toHaveText([
     "Default: Colour WiFi",
     "Colour WiFi",

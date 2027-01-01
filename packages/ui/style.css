@@ -691,18 +691,6 @@ a:hover {
   .order-card h2 {
     font-size: 17px;
   }
-  .order-actions > * {
-    flex: 1 1 auto;
-  }
-  .order-actions .primary {
-    flex-basis: 100%;
-    order: -1;
-  }
-  .order-actions select {
-    max-width: 100%;
-    flex-basis: 100%;
-    order: -2;
-  }
   .owner-board .fields {
     grid-template-columns: 1fr;
   }
@@ -833,19 +821,78 @@ body:has(#device-print) > :not(#device-print) {
 .order-more .row {
   margin-top: 10px;
 }
-.owner-board .order-card .order-actions button {
-  min-height: 46px;
+
+.order-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
 }
-.owner-board .order-actions .primary {
-  order: -1;
+.order-actions .primary {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 6px;
 }
-@media (max-width: 640px) {
-  .order-actions button:not(.primary) {
-    padding: 9px 7px;
-    font-size: 13px;
+.order-actions .order-icon,
+.order-preview button {
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  flex: none;
+}
+.order-actions .order-icon[aria-expanded="true"] {
+  background: var(--warm);
+  border-color: var(--accent);
+}
+.order-icon[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.order-more select {
+  max-width: 100%;
+}
+.order-more > .row > * {
+  flex: 1 1 auto;
+}
+.order-preview {
+  margin: auto;
+  background: var(--paper);
+  color: var(--ink);
+  width: min(680px, 94vw);
+  max-height: 94dvh;
+  border-radius: 18px;
+  box-shadow: 0 20px 70px #09172e55;
+}
+.order-preview::backdrop {
+  background: #071529aa;
+}
+body:has(.order-preview[open]) {
+  overflow: hidden;
+}
+.order-preview > div > .row {
+  padding: 10px 14px;
+}
+.sheet-view {
+  background: var(--base);
+  padding: 12px;
+  display: grid;
+  place-items: center;
+  min-height: 160px;
+}
+.sheet-view img {
+  max-height: 65dvh;
+  box-shadow: 0 2px 12px #10244522;
+}
+@media (min-width: 641px) {
+  .order-actions .primary {
+    max-width: 210px;
+  }
+  .order-actions {
+    justify-content: flex-start;
+  }
+  .order-more > .row > * {
+    flex: none;
   }
 }
-
 .auto-layout {
   display: flex;
   flex-wrap: wrap;

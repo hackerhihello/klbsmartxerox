@@ -159,9 +159,19 @@ test("Shop QR to phone upload to desktop print queue to customer receipt", async
     });
     await owner.reload();
     await owner.getByText("Staple please", { exact: false }).waitFor();
-    await owner.getByText("Preview", { exact: true }).click();
+    await owner.getByRole("button", { name: "Preview", exact: true }).click();
     await owner.getByAltText("Sheet preview").waitFor();
-    await owner.getByText("Approve & print", { exact: true }).click();
+    await owner.screenshot({ path: "test-results/owner-preview.png" });
+    const popup = owner.getByRole("dialog", { name: "Preview" });
+    await popup.getByRole("button", { name: "Next page" }).click();
+    await popup.getByText("2 / 2").waitFor();
+    await popup.getByAltText("Sheet preview").waitFor();
+    await popup.getByRole("button", { name: "Close preview" }).click();
+    await popup.waitFor({ state: "hidden" });
+    await owner
+      .locator(".order-actions")
+      .getByRole("button", { name: "Print", exact: true })
+      .click();
     await expect
       .poll(async () => (await db.query(core.queue, { key })).length)
       .toBe(1);
@@ -173,6 +183,8 @@ test("Shop QR to phone upload to desktop print queue to customer receipt", async
     await db.mutation(core.job, { key, id, status: "Sent" });
     await owner.reload();
     owner.on("dialog", (d) => d.accept());
+    await owner.getByRole("button", { name: "Reprint", exact: true }).waitFor();
+    await owner.getByRole("button", { name: "More actions" }).click();
     await owner.getByText("Mark paid", { exact: true }).click();
     await expect
       .poll(async () => (await db.query(core.track, { key: guest })).paid)
